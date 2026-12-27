@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>barec: a shell for the model, in one small C program</title>
+  <meta name="description" content="An agent for any OpenAI-compatible model: one small C program that gives the model a
+    shell and gets out of the way. Alpha, with no sandbox.">
+  <meta name="author" content="Alex Radu">
+  <meta name="theme-color" content="#071413">
+  <link rel="canonical" href="https://alexradunet.github.io/barec-ai-harness/">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="barec">
+  <meta property="og:description" content="One small C program that gives a model a shell and gets out of the way.">
+  <meta property="og:url" content="https://alexradunet.github.io/barec-ai-harness/">
+  <meta property="og:image" content="https://alexradunet.github.io/barec-ai-harness/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="barec: Bash Agent, Reduced to Essentials, in C. Beside it, a drawing of a laptop.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="preload" href="fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="basm.css">
+  <link rel="stylesheet" href="site.css">
+  <script src="basm.js" defer></script>
+</head>
+<body>
+  <nav class="nav site-nav" aria-label="On this page">
+    <a href="#how">How it works</a>
+    <a href="#left-out">Left out</a>
+    <a href="#install">Install</a>
+    <a href="#extend">Extend</a>
+    <a href="#inside">Inside</a>
+    <a href="https://github.com/alexradunet/barec-ai-harness">GitHub</a>
+  </nav>
+
+  <main class="bento">
+    <header class="tile band--carmine stack" style="--span: 8">
+      <h1 class="display">barec</h1>
+      <p class="lede initials"><b>B</b>ash <b>A</b>gent, <b>R</b>educed to <b>E</b>ssentials, in <b>C</b>.</p>
+      <p class="large">One small C program that gives a model a shell and gets out of the way. It works with any
+        OpenAI-compatible server.</p>
+      <p class="actions"><a class="button" href="#install">Install</a>
+        <a class="large" href="https://github.com/alexradunet/barec-ai-harness">Code on GitHub</a></p>
+    </header>
+    <section class="tile band--sun quiet warning" style="--span: 12">
+      <h2>Alpha, and no sandbox.</h2>
+      <p class="large">The model's commands run with your permissions, and nothing asks first. When a mistake would cost
+        you, put a boundary around barec:
+        <a href="https://github.com/alexradunet/barec-ai-harness/blob/main/docs/isolation.md">a separate user, a container or a
+        VM</a>.</p>
+    </section>
+    <div class="tile tile--art tile--laptop band--forest" style="--span: 4">
+      <basm-art name="laptop"></basm-art>
+    </div>
+
+    <h2>You ask. The model works in a shell until it is done.</h2>
+    <section class="tile tile--tall band--forest" style="--span: 8">
+<pre class="terminal" tabindex="0" role="region" aria-label="An interactive session: the model fixes a failing
+test"><span class="user">&gt;</span> the parser test fails on an empty file; find out why and fix it
+
+<span class="thinking">Run the failing test first, then read the parser around the error.</span>
+
+<span class="tool">[bash]</span> make test T=parser
+<span class="dim">  … 12 more lines above
+  ok   lexer_unicode
+  ok   parser_nested
+  test_parser.c:41: parse_file("empty.txt") returned NULL
+  FAIL parser_empty_file
+  1 of 38 tests failed
+  [exit 2, 0.1s]</span>
+
+<span class="tool">[bash]</span> grep -n "n == 0" src/parser.c
+<span class="dim">  29:    if (n == 0) return NULL;
+  [exit 0, 0.0s]</span>
+
+<span class="tool">[bash]</span> sed -i '29s/NULL/doc_empty()/' src/parser.c &amp;&amp; git diff
+<span class="dim">  … 8 more lines above</span>
+<span class="del">  -    if (n == 0) return NULL;</span>
+<span class="add">  +    if (n == 0) return doc_empty();</span>
+<span class="dim">       Doc *doc = parse(buf, n);
+       free(buf);
+       return doc;
+  [exit 0, 0.0s]</span>
+
+<span class="tool">[bash]</span> make test | tail -1
+<span class="dim">  38 of 38 tests passed
+  [exit 0, 0.4s]</span>
+
+<span class="reply">An empty file read zero bytes, and <code>parse_file</code> returned <b>NULL</b>, which the caller
+treats as an error. It now returns an empty document. All 38 tests pass.</span>
+
+<span class="user">&gt;</span> <span class="cursor"> </span></pre>
+    </section>
+    <section class="tile band--lavender stack" style="--span: 4">
+      <h3>It scrolls</h3>
+      <p>Each command shows up with the end of its output. There is no full-screen view, so your terminal's scrollback,
+        search and copy work as usual.</p>
+    </section>
+    <section class="tile stack" style="--span: 4">
+      <h3>It runs in scripts</h3>
+      <p>The answer goes to stdout, and the exit status says how the run ended. <code>--json</code> prints every
+        event.</p>
+<pre tabindex="0" role="region" aria-label="Headless commands">barec -p "fix the failing test"
+git diff | barec -p -
+barec -c -p "and now the docs"</pre>
+    </section>
+
+    <h2 id="how">One loop. The model decides the rest.</h2>
+    <section class="tile band--forest stack" style="--span: 4">
+      <h3>A shell</h3>
+      <p>One tool, <code>bash</code>. The model sets each command's timeout and can detach long jobs. Long output is cut
+        in the middle, and the whole of it stays in a file the model can read.</p>
+    </section>
+    <section class="tile band--carmine stack" style="--span: 4">
+      <h3>Its own memory</h3>
+      <p>The conversation is a file, <code>transcript.json</code>, and the model may edit it. If the file changes, the
+        model's version is what is sent next.</p>
+    </section>
+    <section class="tile tile--full band--forest stack" style="--span: 4">
+      <h3>A meter</h3>
+      <p>After every turn the model gets one line: the turn, the context used, the tokens and the time. What to do about
+        it is up to the model.</p>
+    </section>
+
+    <section class="tile tile--full stack" style="--span: 5">
+      <h3>One turn</h3>
+      <ol class="steps">
+        <li>Your message goes into the transcript.</li>
+        <li>barec sends the transcript to the model server.</li>
+        <li>The reply is saved before any command in it runs.</li>
+        <li>Each command runs in <code>bash</code>, in your folder, as you.</li>
+        <li>The output and the status line go into the transcript, and it is sent again. A reply without a command ends
+          the turn.</li>
+      </ol>
+      <p>The status line looks like this:</p>
+<pre class="status"
+>[harness] turn 4 | context 18,204 / 131,072 tokens | total in 74,031 (cached 60,112) out 2,140 | 1.3 min elapsed</pre>
+    </section>
+    <section class="tile band--lavender stack prompt" style="--span: 7">
+      <h3>The whole system prompt</h3>
+      <p>You are an agent with a shell. You run inside a minimal framework: one loop that sends this conversation to
+        you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach
+        the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the
+        task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.</p>
+      <p>Tool: bash.</p>
+      <p>Your editable context is stored in <code>{transcript_path}</code>. The framework writes it after every turn.
+        You can edit it to remove, shorten or reorganize anything; if the file changes, your version is what gets sent
+        next. Good context management should reduce overhead and remove irrelevant information from the context so you
+        can stay more focused and do better work. To view an image, add it as <code>{image_part}</code> to
+        <code>{transcript_path}</code>; you will see it on the next turn.</p>
+      <p>After each turn the framework appends one line with the turn number, the current context size, tokens so far,
+        and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was
+        produced and where.</p>
+    </section>
+
+    <h2 id="left-out">Left out on purpose</h2>
+    <section class="tile stack" style="--span: 12">
+      <dl class="left-out">
+        <div><dt>Automatic compaction</dt><dd>The model edits its own transcript. When the context is full, the run
+          stops and says so.</dd></div>
+        <div><dt>Undo and checkpoints</dt><dd>Use <code>git</code>.</dd></div>
+        <div><dt>MCP</dt><dd>A command-line program, and a skill that says when to use it.</dd></div>
+        <div><dt>Hooks</dt><dd><code>--json</code> to watch a run, a script around <code>barec -p</code> to steer
+          it.</dd></div>
+        <div><dt>Permission prompts</dt><dd>The operating system is the boundary: a separate user, a container or a
+          VM.</dd></div>
+        <div><dt>Custom commands</dt><dd>A prompt is a file. Mention it with <code>@</code>.</dd></div>
+        <div><dt>Plans and sub-agents</dt><dd>The model can plan, keep lists and start another
+          <code>barec -p</code>.</dd></div>
+        <div><dt>A full-screen interface</dt><dd>A prompt that scrolls, and <code>$EDITOR</code> for the
+          transcript.</dd></div>
+      </dl>
+      <p>The <a href="https://github.com/alexradunet/barec-ai-harness/blob/main/docs/philosophy.md">philosophy</a> explains the
+        approach.</p>
+    </section>
+
+    <h2 id="install">Install</h2>
+    <section class="tile band--forest stack" style="--span: 7">
+      <h3>On Linux</h3>
+      <p>A static binary, for x86_64 and arm64. It needs only <code>bash</code> and the CA certificates most systems
+        have.</p>
+      <p class="message message--warning">Not yet: there is no release at the moment. Until there is one, build barec from
+        source.</p>
+<pre tabindex="0" role="region" aria-label="Install on Linux"
+>url=https://github.com/alexradunet/barec-ai-harness/releases/latest/download
+wget -qO- $url/barec-linux-$(uname -m).tar.gz | tar -xz
+install -Dm755 barec-linux-$(uname -m)/barec ~/.local/bin/barec</pre>
+      <p>This binary includes GNU readline, so it is under the GPL, version 3. barec's own code is MIT.</p>
+    </section>
+    <section class="tile tile--full stack" style="--span: 5">
+      <h3>On macOS, or from source</h3>
+      <p>You need a C compiler, GNU make, <code>bash</code>, and the libcurl and readline headers. The
+        <a href="https://github.com/alexradunet/barec-ai-harness#from-source">README</a> lists the packages for each system.</p>
+<pre tabindex="0" role="region" aria-label="Install from source">git clone https://github.com/alexradunet/barec-ai-harness
+cd barec-ai-harness
+sh install.sh</pre>
+    </section>
+    <section class="tile stack" style="--span: 7">
+      <h3>Then name your server</h3>
+      <p>barec has no default server. Yours needs tool calling, streaming and a context window of at least 128k tokens.
+        Name it in <code>~/.config/barec/config.json</code>, then run <code>barec</code> in your project.</p>
+<pre tabindex="0" role="region" aria-label="An example config.json">{
+  "api_base": "https://api.example.com/v1",
+  "api_key_env": "EXAMPLE_API_KEY",
+  "model": "MODEL",
+  "context_window": 131072
+}</pre>
+      <p><code>api_key_env</code> is the name of the variable that holds your key, not the key. barec has no telemetry
+        and talks only to this server.</p>
+    </section>
+    <section class="tile tile--full band--carmine stack" style="--span: 5">
+      <h3>Pick a strong model</h3>
+      <p>barec leaves every decision to the model, so it pays off only when the model decides well.</p>
+      <p>The <a href="https://arxiv.org/abs/2612.02442">Freehand paper</a> measured this loop. With frontier models it
+        beat the first-party harnesses. With weaker models, those did better.</p>
+      <p>In <a href="https://arxiv.org/abs/2609.20804">another study</a>, of another harness, a 30B model solved 15
+        points fewer SWE-Bench Verified tasks with bash alone than with a full set of tools.</p>
+      <p>barec itself has not been benchmarked.</p>
+    </section>
+
+    <h2 id="extend">It grows from the outside</h2>
+    <section class="tile tile--tall stack" style="--span: 7">
+      <p class="large">You rarely need to write C. Stop at the first step that works.</p>
+      <ol class="steps">
+        <li><strong>Just ask</strong> The model has a shell. It can install a tool, write a script or keep notes.</li>
+        <li><strong>AGENTS.md</strong> How to work in a project goes in its <code>AGENTS.md</code>. What holds for every
+          project goes in <code>~/.config/barec/AGENTS.md</code>.</li>
+        <li><strong>A skill</strong> A folder with a <code>SKILL.md</code>, in the
+          <a href="https://agentskills.io">Agent Skills</a> format. The model sees its name and description, and reads
+          the rest when a task needs it.</li>
+        <li><strong>A prompt in a file</strong> For a request you make often:
+          <code>@docs/prompts/review.md, only the parser</code>. The model opens the file itself.</li>
+        <li><strong>config.json</strong> The model, the effort, the timeouts, and any extra field your server
+          takes.</li>
+        <li><strong>A script around it</strong> Workflows and CI are shell scripts that call <code>barec -p</code>.</li>
+        <li><strong>The C, last</strong> Only for what the model, a skill or a script cannot do, and that you would use
+          routinely.</li>
+      </ol>
+    </section>
+    <section class="tile tile--figure band--sun stack" style="--span: 5">
+      <h3>Files and scripts, not plugins</h3>
+      <p>What you add stands beside the program, the way a new head comes up beside the others.</p>
+      <basm-figure heads="2" sprout></basm-figure>
+    </section>
+    <section class="tile band--forest stack" style="--span: 5">
+      <h3>A workflow is a loop</h3>
+      <p>Exit status 0 means done, 1 an error, and 2 that it stopped at a limit and can go on.</p>
+<pre tabindex="0" role="region" aria-label="A script around barec">barec -p "fix the failing tests"
+until make test; do
+  barec -c -p "still failing; keep going" ||
+    [ $? -eq 2 ] || exit 1
+done</pre>
+    </section>
+
+    <h2 id="inside">Inside</h2>
+    <section class="tile stack" style="--span: 7">
+      <h3>About 8,000 lines of C</h3>
+      <p>Fourteen source files and one header, <code>barec.h</code>, that declares everything.</p>
+      <table class="files">
+        <tr><td><code>agent.c</code></td><td>the loop</td></tr>
+        <tr><td><code>bash.c</code></td><td>the one tool</td></tr>
+        <tr><td><code>chat.c http.c sse.c</code></td><td>requests to the model server, and its streamed
+          replies</td></tr>
+        <tr><td><code>session.c config.c</code></td><td>sessions, crash recovery, trust, skills and settings</td></tr>
+        <tr><td><code>repl.c render.c markdown.c</code></td><td>the interactive session</td></tr>
+        <tr><td><code>main.c cli.c</code></td><td>flags and commands</td></tr>
+        <tr><td><code>util.c text.c</code></td><td>strings, files, JSON, processes and errors</td></tr>
+      </table>
+      <p>It links libc, libcurl and readline, and includes cJSON and md4c. Every change is tested on Ubuntu and macOS,
+        against a fake model server. It is written to build on the BSDs too, but nothing tests that.</p>
+    </section>
+    <section class="tile tile--full stack" style="--span: 5">
+      <h3>Plain files on disk</h3>
+      <p>You can read, edit and back up all of it.</p>
+<pre tabindex="0" role="region" aria-label="Files on disk">~/.config/barec/
+  config.json      your settings
+  SOUL.md          the model's persona
+  AGENTS.md        your instructions
+  memory/          what the model keeps
+  skills/          your skills
+
+~/.local/state/barec/sessions/ID/
+  config.json      this session's settings
+  transcript.json  what the model is sent
+  state.json       counters and status
+  lock             one barec at a time
+  log/outputs/     full command output</pre>
+      <p>barec keeps what the next request needs, not a history. To keep a record, redirect <code>--json</code>.</p>
+    </section>
+
+    <section class="tile band--lavender stack" style="--span: 7">
+      <h2>Thanks to Freehand and hax.</h2>
+      <p>The loop, the system prompt and the tool description come from
+        <a href="https://github.com/microsoft/FreeHand">Freehand</a> and its paper,
+        <a href="https://arxiv.org/abs/2612.02442">The Bitter Lesson Comes to Agent Harnesses</a>. barec started from a
+        C rewrite of it and has gone its own way since.</p>
+      <p>The way it grows, and the colours of its terminal, come from
+        <a href="https://github.com/OleksandrChekhovskyi/hax">hax</a>.</p>
+    </section>
+    <footer class="tile tile--full band--forest stack" style="--span: 5">
+      <h2 class="tile-label">Read on</h2>
+      <ul class="plain large">
+        <li><a href="https://github.com/alexradunet/barec-ai-harness/blob/main/docs/usage.md">Commands and keys</a></li>
+        <li><a href="https://github.com/alexradunet/barec-ai-harness/blob/main/docs/config.md">Settings</a></li>
+        <li><a href="https://github.com/alexradunet/barec-ai-harness/blob/main/docs/sessions.md">Sessions</a></li>
+        <li><a href="https://github.com/alexradunet/barec-ai-harness/blob/main/docs/security.md">Security</a></li>
+      </ul>
+      <p>MIT licence. Made by <a href="https://alexradu.net">Alex Radu</a>, with
+        <a href="https://alexradunet.github.io/basm-design-system/">Basm</a>.</p>
+    </footer>
+  </main>
+</body>
+</html>

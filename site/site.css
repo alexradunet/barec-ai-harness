@@ -1,0 +1,85 @@
+/* Only what this page needs on top of basm.css (copied from the Basm design system, do not edit it here). */
+body { background: var(--ground); }
+code { overflow-wrap: anywhere; }
+pre { font-size: 1rem; line-height: 1.5; }
+pre code { font-size: inherit; overflow-wrap: normal; }
+.quiet { min-height: 0; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); }
+.site-nav { padding: var(--space-4) max(28px, var(--gap)) 0; }
+.site-nav a { color: var(--text); text-decoration: none; }
+.site-nav a:hover { text-decoration: underline; }
+
+/* The letters of the name, where it is spelled out. */
+.initials b { color: var(--sun); font-weight: 800; }
+
+/* The laptop beside the name, as large as fits. It comes after the warning in the page, so that on a small screen the
+   warning is not pushed down. */
+.tile--laptop { grid-area: 1 / 9 / auto / -1; justify-content: center; }
+.tile--laptop basm-art { max-width: 420px; margin: auto; padding: 0; }
+
+/* The warning: what it is on the left, what to do about it on the right. */
+.warning { display: grid; grid-template-columns: 1fr 2fr; gap: var(--space-3) var(--space-5); align-items: center; }
+
+/* The terminal keeps barec's own 256-color palette for a dark background (src/render.c). */
+.terminal {
+  --term-user: #d7875f;   /* 173 */
+  --term-tool: #d7d75f;   /* 185 */
+  --term-reply: #5fafff;  /* 75 */
+  --term-code: #00afaf;   /* 37 */
+  --term-add: #00af00;    /* 34 */
+  --term-del: #d70000;    /* 160 */
+  --term-dim: #93968f;
+  color: #e4e2dc;
+}
+.terminal .user { color: var(--term-user); }
+.terminal .tool { color: var(--term-tool); font-weight: 700; }
+.terminal .reply { color: var(--term-reply); }
+.terminal .reply code { color: var(--term-code); }
+.terminal .add { color: var(--term-add); }
+.terminal .del { color: var(--term-del); }
+.terminal .dim { color: var(--term-dim); }
+.terminal .thinking { color: var(--term-dim); font-style: italic; }
+.terminal .cursor { background: currentColor; }
+
+/* A tall tile with two smaller ones beside it. */
+.tile--tall { grid-row: span 2; }
+
+/* Steps in an order: the number is large, because the order is the point. */
+.steps { list-style: none; max-width: none; padding: 0; counter-reset: step; }
+.steps li { position: relative; padding-left: 48px; counter-increment: step; }
+.steps li + li { margin-top: var(--space-3); }
+.steps li::before {
+  content: counter(step); position: absolute; left: 0; top: -0.12em;
+  color: var(--basm-body); font-size: var(--title-s); font-weight: 800; line-height: 1.2;
+}
+.steps strong { display: block; font-size: var(--text-l); line-height: 1.3; }
+
+/* What is left out, and what covers it. */
+.left-out {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4) var(--space-5); margin: 0;
+}
+.left-out div { padding-top: var(--space-3); border-top: 3px solid currentColor; }
+.left-out dt { font-size: var(--text-l); font-weight: 800; line-height: 1.2; }
+.left-out dd { margin: var(--space-2) 0 0; }
+
+.prompt p { max-width: 42em; font-size: var(--text-s); }
+.status { white-space: pre-wrap; }
+.plain { list-style: none; padding: 0; }
+.files td:first-child { width: 1%; white-space: nowrap; padding-right: var(--space-4); }
+
+@media (max-width: 1300px) { pre { font-size: 0.875rem; padding: var(--space-3); } }
+@media (max-width: 1000px) {
+  .tile--laptop { grid-area: auto; grid-column: span 6; }
+  .tile.warning { grid-column: span 6; grid-template-columns: 1fr; align-content: center; }
+  .tile--tall { grid-row: auto; }
+  .tile.tile--full { grid-column: span 12; }   /* no gap beside it */
+  .left-out { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 640px) {
+  .site-nav { justify-content: flex-start; }
+  .left-out { grid-template-columns: 1fr; }
+  .files td { display: block; padding: 0 0 var(--space-3); border: 0; }
+  .files td:first-child {
+    width: auto; padding: var(--space-3) 0 0; border-top: 3px solid currentColor; white-space: normal;
+  }
+}
