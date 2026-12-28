@@ -23,6 +23,7 @@ barec has one design rule: **minimal for the model, complete for the human.**
 make                       # must build without warnings (-Wall -Wextra -Werror)
 make test                  # the C tests drive the binary against a fake model server
 make san                   # the same tests under the address and undefined-behaviour sanitizers
+make tsan                  # the same tests under the thread sanitizer
 ```
 
 All of these must pass; CI runs them on Linux, and the first two on macOS too (see [docs/ci.md](docs/ci.md)). In

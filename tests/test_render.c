@@ -354,7 +354,9 @@ TEST(the_working_row_spins_and_counts_while_nothing_comes) {
     s.r.live = s.r.animate = true;
     render_busy(&s.r, "working\xe2\x80\xa6");
     sleep_s(0.3);
+    render_stop(&s.r);              /* the drawing thread reads the clock: it is changed while there is none */
     s.r.busy_since -= 75;           /* as if the model had been quiet for over a minute */
+    render_busy(&s.r, "thinking\xe2\x80\xa6");
     sleep_s(0.2);
     feed(&s, "text", "{'delta': 'Hi'}");
     sleep_s(0.2);                   /* nothing is drawn once the row is down */
@@ -364,7 +366,7 @@ TEST(the_working_row_spins_and_counts_while_nothing_comes) {
     for (const char *p = got; (p = strstr(p, " working\xe2\x80\xa6")); p++) frames++;
     EXPECT(frames >= 3);
     EXPECT_CONTAINS(got, "\r\033[2m\xe2\xa0");                  /* a braille frame starts each redraw */
-    EXPECT_CONTAINS(got, " working\xe2\x80\xa6 1m 15s\033[0m\033[K");
+    EXPECT_CONTAINS(got, " thinking\xe2\x80\xa6 1m 15s\033[0m\033[K");
     EXPECT_LACKS(got, " working\xe2\x80\xa6\033[0m\033[K\r\033[2m\xe2\xa0\x8b working\xe2\x80\xa6 0s");
     EXPECT(ends_with(got, "\r\033[KHi"));
 }

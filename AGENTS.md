@@ -10,6 +10,7 @@ make                                         # build/barec; must build without w
 make test T=<name>                           # the tests whose name contains <name> (run this while iterating)
 make test                                    # every test (~15 seconds)
 make san                                     # every test against an address/undefined-behaviour sanitizer build
+make tsan                                    # every test against a thread sanitizer build
 make check                                   # source rules the compiler does not check: banned calls, line length
 make tidy                                    # (clang-tidy) the checks in .clang-tidy; advisory, read what it reports
 make fuzz                                    # (clang) each parser in fuzz/fuzz.c under libFuzzer for FUZZ_SECONDS

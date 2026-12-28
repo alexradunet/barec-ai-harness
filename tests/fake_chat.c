@@ -8,6 +8,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -17,7 +18,7 @@ struct fake_chat {
     pthread_cond_t idle;
     pthread_t acceptor;
     int listener, busy;
-    volatile int stopping;
+    atomic_bool stopping;
     char url[64], base[80];
     cJSON *script;                  /* array of entries */
     fake_fn *fns;                   /* per entry, or NULL */
@@ -408,7 +409,7 @@ fake_chat *fake_start(const char *const *script) {
 /* A scripted answer may still be sleeping; after a while the server is left to the end of the test, not freed. */
 void fake_stop(fake_chat *f) {
     if (!f) return;
-    f->stopping = 1;
+    f->stopping = true;
     pthread_join(f->acceptor, NULL);
     close(f->listener);
     pthread_mutex_lock(&f->lock);
@@ -512,6 +513,9 @@ const char *fake_post_path(fake_chat *f, int k) {
     return p;
 }
 
+/* Taking the lock orders this after the request the last connection recorded. */
 const strlist *fake_gets(fake_chat *f) {
+    pthread_mutex_lock(&f->lock);
+    pthread_mutex_unlock(&f->lock);
     return &f->gets;
 }

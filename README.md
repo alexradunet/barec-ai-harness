@@ -173,6 +173,7 @@ See [docs/security.md](docs/security.md). To report a vulnerability, see [SECURI
 make          # build/barec, no warnings allowed
 make test     # the C tests drive the binary against a fake model server
 make san      # the same tests against an ASan/UBSan build
+make tsan     # the same tests against a ThreadSanitizer build
 ```
 
 The rules for a change are in [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md).

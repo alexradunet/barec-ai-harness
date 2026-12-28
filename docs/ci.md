@@ -5,7 +5,7 @@
 | Job | What it checks |
 | --- | --- |
 | Build and test (Linux, macOS on Apple silicon and on Intel) | `make` builds without warnings, `--version` runs, `make test` passes |
-| Lint and sanitizers (Linux) | `make check` finds nothing (banned calls, functions over 110 lines, lines over 120 characters), `make san` passes |
+| Lint and sanitizers (Linux) | `make check` finds nothing (banned calls, functions over 110 lines, lines over 120 characters), `make san` and `make tsan` pass |
 | Fuzz the parsers (Linux) | `make fuzz` runs each target in `fuzz/fuzz.c` for two minutes; inputs that crashed are kept as an artifact |
 | clang-tidy (Linux) | `make tidy`, advisory: it reports and never blocks a merge |
 
@@ -21,6 +21,7 @@ suite against each, then tries it on Debian, Fedora and openSUSE.
 ```bash
 make && make test
 make san
+make tsan
 make check
 make fuzz                 # needs clang; FUZZ_SECONDS=120 as in CI, 60 when not set
 make tidy                 # needs clang-tidy
@@ -29,7 +30,7 @@ make tidy                 # needs clang-tidy
 `make test` builds `build/barec` and the test runner `build/run-tests`, which links the same objects, and runs each test
 in a forked child of its own, several at a time (`-j N` to choose how many). `make test T=name` runs the tests whose
 name contains name. `make san` builds both into `build/san-test` with `-fsanitize=address,undefined` and leak detection
-and runs the whole suite there. Any sanitizer report fails the test that triggered it, whatever the exit status.
+and runs the whole suite there; `make tsan` does the same in `build/tsan-test` with `-fsanitize=thread`. Any sanitizer report fails the test that triggered it, whatever the exit status.
 `BAREC_TEST_KEEP=1` keeps the tests' folders for a look afterwards.
 
 To test a binary built elsewhere, point the runner at it:

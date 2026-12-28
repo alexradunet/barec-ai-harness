@@ -1,7 +1,7 @@
 # barec, for GNU make (gmake on the BSDs). `make` builds build/barec, `make install` copies it to
 # $(DESTDIR)$(PREFIX)/bin. `make test` also builds the test runner build/run-tests, which links the same objects, and
 # runs every test against build/barec; `make test T=name` runs those whose name contains name. `make san` does the same
-# in build/san-test with the address and undefined-behaviour sanitizers.
+# in build/san-test with the address and undefined-behaviour sanitizers, `make tsan` with the thread sanitizer.
 # -pthread: the working row animates from a thread of its own (src/render.c).
 CC ?= cc
 PREFIX ?= /usr/local
@@ -29,8 +29,8 @@ DEFS += -D__BSD_VISIBLE=1 -I/usr/local/include
 LDFLAGS += -L/usr/local/lib
 endif
 ifdef SAN
-CFLAGS = -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
-LDFLAGS += -fsanitize=address,undefined
+CFLAGS = -O1 -g -fsanitize=$(SAN) -fno-omit-frame-pointer
+LDFLAGS += -fsanitize=$(SAN)
 endif
 LIBS = $(shell curl-config --libs 2>/dev/null || echo -lcurl) -lreadline -lm
 PROMPT = prompt.md
@@ -90,7 +90,11 @@ test: $(BUILD)/barec $(BUILD)/run-tests
 	ASAN_OPTIONS=detect_leaks=1 BAREC_BIN=$(BUILD)/barec $(BUILD)/run-tests $(T)
 
 san:
-	$(MAKE) SAN=1 BUILD=build/san-test test
+	$(MAKE) SAN=address,undefined BUILD=build/san-test test
+
+# The thread sanitizer, which cannot share a build with the address one: the working row draws from its own thread.
+tsan:
+	TSAN_OPTIONS=suppressions=$(CURDIR)/tests/tsan.supp $(MAKE) SAN=thread BUILD=build/tsan-test test
 
 # The source rules a compiler does not check (AGENTS.md): no call to a libc function that overruns a buffer, cuts a
 # string without saying so, parses without reporting errors or shares static state between threads; no function over
@@ -154,6 +158,6 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/barec
 
 clean:
-	rm -rf $(BUILD) build/test build/san-test build/fuzz
+	rm -rf $(BUILD) build/test build/san-test build/tsan-test build/fuzz
 
-.PHONY: all test san check tidy fuzz install uninstall clean
+.PHONY: all test san tsan check tidy fuzz install uninstall clean

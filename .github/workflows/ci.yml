@@ -44,6 +44,10 @@ jobs:
         run: make check
       - name: Tests against the address and undefined-behaviour sanitizer build
         run: make san
+      - name: Tests against the thread sanitizer build
+        run: |
+          sudo sysctl vm.mmap_rnd_bits=28       # the sanitizer of older compilers cannot start with more
+          make tsan
 
   fuzz:
     name: Fuzz the parsers (libFuzzer)

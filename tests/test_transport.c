@@ -497,14 +497,16 @@ static void *answer_slowly(void *arg) {
    keep the request alive. A stream that sends nothing at all is cut and asked again. */
 TEST(pings_keep_a_slow_stream_alive_and_silence_does_not) {
     t_settings("{'stream_idle_timeout_ms': 800, 'context_window': 8192}");
+    slow_stream servers[2];                         /* one each: the first may still be answering */
     for (int pings = 0; pings < 2; pings++) {
         struct sockaddr_in at = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
         socklen_t len = sizeof at;
-        slow_stream how = {socket(AF_INET, SOCK_STREAM, 0), pings};
-        REQUIRE(bind(how.listener, (struct sockaddr *)&at, sizeof at) == 0 && listen(how.listener, 4) == 0 &&
-                getsockname(how.listener, (struct sockaddr *)&at, &len) == 0);
+        slow_stream *how = &servers[pings];
+        *how = (slow_stream){socket(AF_INET, SOCK_STREAM, 0), pings};
+        REQUIRE(bind(how->listener, (struct sockaddr *)&at, sizeof at) == 0 && listen(how->listener, 4) == 0 &&
+                getsockname(how->listener, (struct sockaddr *)&at, &len) == 0);
         pthread_t server;
-        REQUIRE(pthread_create(&server, NULL, answer_slowly, &how) == 0);
+        REQUIRE(pthread_create(&server, NULL, answer_slowly, how) == 0);
         pthread_detach(server);
         char *base = fmt("http://127.0.0.1:%d/v1", ntohs(at.sin_port));
         t_result r = BAREC("-p", "x", "--json", "--api-base", base, "--model", "m");
