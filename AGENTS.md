@@ -42,9 +42,11 @@ test hooks: `t_agent_run` runs a turn in-process where a test needs it.
 C has no borrow checker, so these rules stand in for one. `make check` and the warning flags enforce what a tool can;
 the rest is checked in review.
 
-- Every allocation has one owner, named in a comment where it is not obvious, and one matching `*_free`. A function
-  that can fail after allocating releases everything on every path, through one exit (`goto out`) when there are
-  several. A pointer that stays reachable after `free` is set to NULL.
+- Every allocation has one owner, named in a comment where it is not obvious, and one matching `*_free`. A local
+  that its function owns to the end is declared `AUTO_FREE`, `AUTO_JSON` or `AUTO(sb_free)` (`src/barec.h`) with a value
+  in the same statement, and is not freed by hand or cleaned up with `goto`. What is returned, stored or given away is
+  declared without it: the compiler does not catch that mistake, `make san` does. A pointer that stays reachable after
+  `free` is set to NULL.
 - Strings grow through `sb_*` and arrays through `xreallocarray`; never compute `n * size` or `len + extra` for an
   allocation without checking it for overflow first. Copy into a fixed buffer only with `snprintf`, and check its
   return for truncation.

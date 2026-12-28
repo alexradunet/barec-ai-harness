@@ -45,6 +45,14 @@ void *xreallocarray(void *p, size_t n, size_t size) {
     return xrealloc(p, n * size);
 }
 
+void free_str(char **s) {
+    free(*s);
+}
+
+void free_json(cJSON **v) {
+    cJSON_Delete(*v);
+}
+
 char *xstrndup(const char *s, size_t n) {
     if (n == SIZE_MAX) out_of_memory();
     char *out = xmalloc(n + 1);
@@ -107,10 +115,9 @@ __attribute__((format(printf, 1, 0))) char *vfmt(const char *format, va_list ap)
 void sb_addf(sb *b, const char *format, ...) {
     va_list ap;
     va_start(ap, format);
-    char *text = vfmt(format, ap);
+    AUTO_FREE char *text = vfmt(format, ap);
     va_end(ap);
     sb_adds(b, text);
-    free(text);
 }
 
 char *fmt(const char *format, ...) {
@@ -469,7 +476,7 @@ int mkdir_p(const char *path, mode_t mode) {
         errno = ENOENT;
         return -1;
     }
-    char *copy = xstrdup(path);
+    AUTO_FREE char *copy = xstrdup(path);
     for (char *p = copy + 1; *p; p++) {
         if (*p != '/') continue;
         *p = 0;
@@ -477,7 +484,6 @@ int mkdir_p(const char *path, mode_t mode) {
         *p = '/';
     }
     int rc = mkdir(copy, mode);
-    free(copy);
     return rc == 0 || errno == EEXIST ? 0 : -1;
 }
 
@@ -544,14 +550,12 @@ int rm_rf(const char *path) {
     struct stat st;
     if (lstat(path, &st) != 0) return errno == ENOENT ? 0 : -1;
     if (!S_ISDIR(st.st_mode)) return unlink(path);
-    strlist names = {0};
+    AUTO(sl_free) strlist names = {0};
     int rc = list_dir(path, &names);
     for (size_t i = 0; i < names.n; i++) {
-        char *child = path_join(path, names.v[i]);
+        AUTO_FREE char *child = path_join(path, names.v[i]);
         if (rm_rf(child) != 0) rc = -1;
-        free(child);
     }
-    sl_free(&names);
     return rmdir(path) != 0 ? -1 : rc;
 }
 
@@ -559,26 +563,23 @@ long long dir_bytes(const char *path) {
     struct stat st;
     if (lstat(path, &st) != 0) return 0;
     if (!S_ISDIR(st.st_mode)) return S_ISREG(st.st_mode) ? (long long)st.st_size : 0;
-    strlist names = {0};
+    AUTO(sl_free) strlist names = {0};
     long long total = 0;
     list_dir(path, &names);
     for (size_t i = 0; i < names.n; i++) {
-        char *child = path_join(path, names.v[i]);
+        AUTO_FREE char *child = path_join(path, names.v[i]);
         total += dir_bytes(child);
-        free(child);
     }
-    sl_free(&names);
     return total;
 }
 
 int copy_file(const char *from, const char *to) {
     size_t n;
-    char *data = read_file(from, &n);
+    AUTO_FREE char *data = read_file(from, &n);
     if (!data) return -1;
     int rc = write_file(to, data, n);
     struct stat st;
     if (rc == 0 && stat(from, &st) == 0) chmod(to, st.st_mode & 0777);
-    free(data);
     return rc;
 }
 
@@ -604,8 +605,8 @@ char *which(const char *name) {
     if (!path) path = "/usr/local/bin:/usr/bin:/bin";
     while (*path) {
         size_t n = strcspn(path, ":");
-        char *dir = xstrndup(path, n), *full = path_join(n ? dir : ".", name);
-        free(dir);
+        AUTO_FREE char *dir = xstrndup(path, n);
+        char *full = path_join(n ? dir : ".", name);
         if (access(full, X_OK) == 0 && is_file(full)) return full;
         free(full);
         path += n;
@@ -709,21 +710,17 @@ char *json_dump(const cJSON *v, int flags) {
 }
 
 cJSON *json_load_file(const char *path) {
-    char *text = read_file(path, NULL);
+    AUTO_FREE char *text = read_file(path, NULL);
     if (!text) return NULL;
-    cJSON *v = cJSON_ParseWithOpts(text, NULL, true);
-    free(text);
-    return v;
+    return cJSON_ParseWithOpts(text, NULL, true);
 }
 
 int json_save(const char *path, const cJSON *v, int flags) {
-    sb b;
+    AUTO(sb_free) sb b;
     sb_init(&b);
     dump_value(&b, v, flags, 0);
     sb_addc(&b, '\n');
-    int rc = write_file_atomic(path, b.s, b.len);
-    sb_free(&b);
-    return rc;
+    return write_file_atomic(path, b.s, b.len);
 }
 
 const char *jstr(const cJSON *obj, const char *key) {

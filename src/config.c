@@ -19,9 +19,8 @@ static char *barec_dir(const char *xdg_var, const char *fallback) {
     if (xdg && *xdg == '/') return path_join(xdg, "barec");
     const char *home = getenv("HOME");
     struct passwd *pw = home && *home ? NULL : getpwuid(getuid());
-    char *base = path_join(home && *home ? home : pw ? pw->pw_dir : "/", fallback), *out = path_join(base, "barec");
-    free(base);
-    return out;
+    AUTO_FREE char *base = path_join(home && *home ? home : pw ? pw->pw_dir : "/", fallback);
+    return path_join(base, "barec");
 }
 
 /* Where config.json is, and the vault when none is set. Not created until something is saved. */
@@ -40,9 +39,8 @@ char *state_dir(void) {
 }
 
 static char *settings_path(void) {
-    char *home = config_dir(), *out = path_join(home, "config.json");
-    free(home);
-    return out;
+    AUTO_FREE char *home = config_dir();
+    return path_join(home, "config.json");
 }
 
 /* The person's value for a setting is copied into every new session, where one of the wrong type would quietly mean
@@ -62,12 +60,12 @@ static char *settings_type_error(const char *path, const cJSON *data) {
 }
 
 cJSON *read_settings(char **error) {
-    char *path = settings_path();
+    AUTO_FREE char *path = settings_path();
     cJSON *data = NULL;
     if (!path_exists(path)) {
         data = cJSON_CreateObject();
     } else {
-        char *text = read_file(path, NULL);
+        AUTO_FREE char *text = read_file(path, NULL);
         if (!text) {
             if (error) *error = fmt("%s cannot be read.", path);
         } else if (!(data = cJSON_ParseWithOpts(text, NULL, true))) {
@@ -90,16 +88,13 @@ cJSON *read_settings(char **error) {
             if (error) *error = wrong;
             else free(wrong);
         }
-        free(text);
     }
-    free(path);
     return data;
 }
 
 cJSON *load_settings(void) {
-    char *error = NULL;
+    AUTO_FREE char *error = NULL;
     cJSON *data = read_settings(&error);
-    free(error);
     return data ? data : cJSON_CreateObject();
 }
 
@@ -114,11 +109,10 @@ static char *vault_setting(const cJSON *settings, char **error) {
     if (*named == '/') path = xstrdup(named);
     else if (!strncmp(named, "~/", 2) && home && *home == '/') path = path_join(home, named + 2);
     if (path && is_dir(path)) return path;
-    char *file = settings_path();
+    AUTO_FREE char *file = settings_path();
     if (error)
         *error = path ? fmt("%s: the \"vault\" folder %s does not exist. Create it, or fix the path.", file, path)
                       : fmt("%s: \"vault\" must be a folder's absolute path, or start with \"~/\".", file);
-    free(file);
     free(path);
     return NULL;
 }
@@ -145,9 +139,8 @@ char *host_name(char **error) {
 }
 
 int vault_check(const cJSON *settings, char **error) {
-    char *wrong = NULL, *vault = vault_setting(settings, &wrong), *host = vault ? host_name(&wrong) : NULL;
-    free(vault);
-    free(host);
+    char *wrong = NULL;
+    AUTO_FREE char *vault = vault_setting(settings, &wrong), *host = vault ? host_name(&wrong) : NULL;
     if (!wrong) return 0;
     *error = wrong;
     return -1;
@@ -155,10 +148,8 @@ int vault_check(const cJSON *settings, char **error) {
 
 /* The vault config.json names, or NULL. */
 static char *vault_named(void) {
-    cJSON *settings = load_settings();
-    char *path = vault_setting(settings, NULL);
-    cJSON_Delete(settings);
-    return path;
+    AUTO_JSON cJSON *settings = load_settings();
+    return vault_setting(settings, NULL);
 }
 
 char *vault_dir(void) {
@@ -168,9 +159,8 @@ char *vault_dir(void) {
 
 /* sessions/ in the vault, which holds one folder per machine; NULL when no vault is set. */
 char *sessions_root(void) {
-    char *vault = vault_named(), *out = vault ? path_join(vault, "sessions") : NULL;
-    free(vault);
-    return out;
+    AUTO_FREE char *vault = vault_named();
+    return vault ? path_join(vault, "sessions") : NULL;
 }
 
 /* This machine's sessions: its own folder of the vault's sessions/, which only it writes, so that a synced vault
@@ -178,21 +168,20 @@ char *sessions_root(void) {
 char *sessions_dir(void) {
     char *root = sessions_root();
     if (!root) {
-        char *home = state_dir(), *out = path_join(home, "sessions");
-        free(home);
-        return out;
+        AUTO_FREE char *home = state_dir();
+        return path_join(home, "sessions");
     }
-    char *host = host_name(NULL), *out = path_join(root, host ? host : "localhost");  /* main refused a bad name */
+    AUTO_FREE char *host = host_name(NULL);     /* main refused a bad name */
+    char *out = path_join(root, host ? host : "localhost");
     mkdir(root, 0700);          /* readable by this account only, like the state folder; a failure shows on writing */
     mkdir(out, 0700);
-    free(host);
     free(root);
     return out;
 }
 
 /* A read-modify-write of config.json under its lock, so two barec processes saving at once both keep their change. */
 static int edit_settings(void (*edit)(cJSON *data, void *arg), void *arg, char **error) {
-    char *home = config_dir(), *lock = path_join(home, "config.lock"), *path = settings_path();
+    AUTO_FREE char *home = config_dir(), *lock = path_join(home, "config.lock"), *path = settings_path();
     mkdir_p(home, 0700);
     int fd = open(lock, O_CREAT | O_RDWR, 0600), rc = -1;
     if (fd >= 0) flock(fd, LOCK_EX);
@@ -207,9 +196,6 @@ static int edit_settings(void (*edit)(cJSON *data, void *arg), void *arg, char *
         flock(fd, LOCK_UN);
         close(fd);
     }
-    free(home);
-    free(lock);
-    free(path);
     return rc;
 }
 
@@ -337,22 +323,20 @@ int display_config_apply(DisplayConfig *config, const cJSON *object, char **erro
 }
 
 static cJSON *display_defaults_read(const char *path, char **error) {
-    char *raw = read_file(path, NULL);
+    AUTO_FREE char *raw = read_file(path, NULL);
     if (!raw) {
         if (error) *error = fmt("%s cannot be read.", path);
         return NULL;
     }
     cJSON *data = cJSON_ParseWithOpts(raw, NULL, true);
     if (!data) {
-        char *why = json_error(raw);
+        AUTO_FREE char *why = json_error(raw);
         if (error) *error = fmt("%s: %s", path, why ? why : "invalid JSON");
-        free(why);
     } else if (!cJSON_IsObject(data)) {
         if (error) *error = fmt("%s: display defaults must be a JSON object", path);
         cJSON_Delete(data);
         data = NULL;
     }
-    free(raw);
     return data;
 }
 
@@ -365,29 +349,23 @@ int display_config_load(DisplayConfig *config, const cJSON *user_settings, char 
             if (error) *error = xstrdup("BAREC_DISPLAY_DEFAULTS must be an absolute path");
             goto fail;
         }
-        cJSON *defaults = display_defaults_read(path, error);
+        AUTO_JSON cJSON *defaults = display_defaults_read(path, error);
         if (!defaults) goto fail;
-        char *why = NULL;
+        AUTO_FREE char *why = NULL;
         int rc = display_config_apply(config, defaults, &why);
-        cJSON_Delete(defaults);
         if (rc != 0) {
             if (error) *error = fmt("%s: %s", path, why ? why : "invalid display defaults");
-            free(why);
             goto fail;
         }
-        free(why);
     }
     const cJSON *display = jobj(user_settings, "display");
     if (display) {
-        char *why = NULL;
+        AUTO_FREE char *why = NULL;
         if (display_config_apply(config, display, &why) != 0) {
-            char *settings = settings_path();
+            AUTO_FREE char *settings = settings_path();
             if (error) *error = fmt("%s: %s", settings, why ? why : "invalid display settings");
-            free(settings);
-            free(why);
             goto fail;
         }
-        free(why);
     }
     return 0;
 fail:
@@ -470,9 +448,9 @@ void drop_fixed_overrides(cJSON *overrides, strlist *flags) {
 static char *git_top(const char *real) {
     char *dir = xstrdup(real);
     for (;;) {
-        char *git = path_join(dir, ".git"), *up = path_dir(dir);
+        AUTO_FREE char *git = path_join(dir, ".git");
+        char *up = path_dir(dir);
         bool here = path_exists(git), end = !strcmp(up, dir);
-        free(git);
         if (here || end) {
             free(up);
             if (here) return dir;
@@ -499,7 +477,7 @@ static bool same_root(const char *a, const char *b) {
 static int git_ask(const char *cwd, char **root) {
     char *argv[] = {"git", "-c", "core.fsmonitor=false", "rev-parse", "--show-toplevel", NULL};
     run_opts opts = {.cwd = cwd, .timeout_s = 5};
-    sb out;
+    AUTO(sb_free) sb out;
     sb_init(&out);
     *root = NULL;
     int rc = run_capture(argv, &opts, &out, NULL);
@@ -510,7 +488,6 @@ static int git_ask(const char *cwd, char **root) {
             *root = NULL;
         }
     }
-    sb_free(&out);
     return rc;
 }
 
@@ -544,13 +521,10 @@ char *project_root(const char *cwd, char **here) {
 }
 
 int trust_level(const char *cwd) {
-    cJSON *settings = load_settings();
-    char *key = project_root(cwd, NULL);
+    AUTO_JSON cJSON *settings = load_settings();
+    AUTO_FREE char *key = project_root(cwd, NULL);
     const char *level = jstr(jobj(settings, "projects"), key);
-    int out = !level ? -1 : !strcmp(level, "trusted") ? 1 : !strcmp(level, "untrusted") ? 0 : -1;
-    free(key);
-    cJSON_Delete(settings);
-    return out;
+    return !level ? -1 : !strcmp(level, "trusted") ? 1 : !strcmp(level, "untrusted") ? 0 : -1;
 }
 
 static void put_trust(cJSON *data, void *arg) {
@@ -561,21 +535,18 @@ static void put_trust(cJSON *data, void *arg) {
 }
 
 int set_trust(const char *cwd, bool trusted, char **error) {
-    char *key = project_root(cwd, NULL);         /* runs git: worked out before the lock is taken */
+    AUTO_FREE char *key = project_root(cwd, NULL);      /* runs git: worked out before the lock is taken */
     Change c = {key, cJSON_CreateString(trusted ? "trusted" : "untrusted")};
     int rc = edit_settings(put_trust, &c, error);
     cJSON_Delete(c.value);
-    free(key);
     return rc;
 }
 
 char *api_url(const char *api_base, const char *path) {
-    char *base = xstrdup(api_base ? api_base : "");
+    AUTO_FREE char *base = xstrdup(api_base ? api_base : "");
     size_t n = strlen(base);
     while (n && base[n - 1] == '/') base[--n] = 0;
-    char *url = fmt("%s%s", base, path);
-    free(base);
-    return url;
+    return fmt("%s%s", base, path);
 }
 
 /* What barec tells the person, never the model, about a context window below the recommended size; NULL when it is
@@ -583,18 +554,15 @@ char *api_url(const char *api_base, const char *path) {
 char *window_warning(const cJSON *cfg) {
     double window = jnum(cfg, "context_window", 0);
     if (window <= 0 || window >= 131072) return NULL;
-    char *w = group_digits((long long)window);
-    char *text = fmt("context window %s tokens: barec is meant for 128k or more; small windows fill quickly", w);
-    free(w);
-    return text;
+    AUTO_FREE char *w = group_digits((long long)window);
+    return fmt("context window %s tokens: barec is meant for 128k or more; small windows fill quickly", w);
 }
 
 /* The API answers {"data": [...]}; some servers answer a bare array or {"models": [...]} instead,
    whose rows may carry "name" or "model" instead of "id". */
 bool fetch_models(const char *api_base, const char *key, double timeout_s, strlist *ids, char **error) {
-    char *url = api_url(api_base, "/models");
-    cJSON *data = http_get_json(url, key, timeout_s, error);
-    free(url);
+    AUTO_FREE char *url = api_url(api_base, "/models");
+    AUTO_JSON cJSON *data = http_get_json(url, key, timeout_s, error);
     if (!data) return false;
     const cJSON *rows = cJSON_IsArray(data) ? data : jobj(data, "data"), *row;
     if (!cJSON_IsArray(rows)) rows = jobj(data, "models");
@@ -603,15 +571,12 @@ bool fetch_models(const char *api_base, const char *key, double timeout_s, strli
                          : jstr(row, "name") ? jstr(row, "name") : jstr(row, "model");
         if (id && *id) sl_add(ids, id);
     }
-    cJSON_Delete(data);
     return true;
 }
 
 char *probe_first_model(const char *api_base, const char *key) {
-    strlist ids = {0};
-    char *first = fetch_models(api_base, key, 2.0, &ids, NULL) && ids.n ? xstrdup(ids.v[0]) : NULL;
-    sl_free(&ids);
-    return first;
+    AUTO(sl_free) strlist ids = {0};
+    return fetch_models(api_base, key, 2.0, &ids, NULL) && ids.n ? xstrdup(ids.v[0]) : NULL;
 }
 
 char *config_api_key(const cJSON *cfg, char **error) {

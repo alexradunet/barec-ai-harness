@@ -66,9 +66,8 @@ static void command_env(const cJSON *cfg, strlist *out) {
     size_t n = key ? strlen(key) : 0;
     for (char **e = environ; *e; e++)
         if ((!n || strncmp(*e, key, n) || (*e)[n] != '=') && strncmp(*e, "BAREC_VAULT=", 12)) sl_add(out, *e);
-    char *vault = vault_dir();
+    AUTO_FREE char *vault = vault_dir();
     sl_take(out, fmt("BAREC_VAULT=%s", vault));
-    free(vault);
 }
 
 /* ---- running --------------------------------------------------------------------------------------------------- */
@@ -76,7 +75,7 @@ static char *read_output(const char *outfile) {
     long long size = file_size(outfile);
     FILE *f = fopen(outfile, "rb");
     if (!f) return xstrdup("");
-    sb raw;
+    AUTO(sb_free) sb raw;
     sb_init(&raw);
     char buf[65536];
     size_t n;
@@ -91,9 +90,7 @@ static char *read_output(const char *outfile) {
         while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_add(&raw, buf, n);
     }
     fclose(f);
-    char *text = utf8_clean(raw.s, raw.len);
-    sb_free(&raw);
-    return text;
+    return utf8_clean(raw.s, raw.len);
 }
 
 char *tool_output_path(Agent *a, int k) {
@@ -109,10 +106,10 @@ char *bash_timeout(const cJSON *cfg, const cJSON *args, long *seconds) {
     if (given && cJSON_IsNumber(given)) {
         value = given->valuedouble;
     } else if (given && cJSON_IsString(given)) {
-        char *text = str_strip(given->valuestring), *end;
+        AUTO_FREE char *text = str_strip(given->valuestring);
+        char *end;
         value = strtod(text, &end);
         if (end == text || *end) value = NAN;
-        free(text);
     } else if (given) {
         value = NAN;
     }
@@ -131,21 +128,15 @@ char *tool_bash(Agent *a, const cJSON *args, long timeout, int k, bool *cancelle
     const char *cwd = jget_truthy(a->cfg, "workdir") && jstr(a->cfg, "workdir") ? jstr(a->cfg, "workdir") : ".";
     mkdir_p(cwd, 0777);
     mkdir_p(a->out_dir, 0777);
-    char *outfile = tool_output_path(a, k);
-    strlist env = {0};
+    AUTO_FREE char *outfile = tool_output_path(a, k);
+    AUTO(sl_free) strlist env = {0};
     command_env(a->cfg, &env);
     double t1 = now_s();
-    char *shell = which("bash");
+    AUTO_FREE char *shell = which("bash");
     if (!shell) shell = which("sh");
     if (!shell) shell = xstrdup("bash");
     int fd = open(outfile, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (fd < 0) {
-        char *msg = fmt("bash: the tool call failed (%s: %s)", strerror(errno), outfile);
-        free(outfile);
-        free(shell);
-        sl_free(&env);
-        return msg;
-    }
+    if (fd < 0) return fmt("bash: the tool call failed (%s: %s)", strerror(errno), outfile);
     dprintf(fd, "$ %s\n", cmd);
     sl_take(&env, NULL);                            /* execve wants the list NULL-terminated */
     spawn_opts so = SPAWN_OPTS;
@@ -154,26 +145,18 @@ char *tool_bash(Agent *a, const cJSON *args, long timeout, int k, bool *cancelle
     so.in = SPAWN_NULL;
     so.out = so.err = fd;
     so.envp = env.v;
-    char *script = xstrdup(cmd);                    /* execve takes its arguments as char *, not const */
+    AUTO_FREE char *script = xstrdup(cmd);          /* execve takes its arguments as char *, not const */
     char *argv[] = {"bash", "-lc", script, NULL};
     int stage = 0;
     pid_t pid = spawn_child(shell, argv, &so, &stage);
     int spawn_errno = errno;
-    free(script);
-    env.n--;
-    sl_free(&env);
     if (pid < 0 && stage) {
         /* The shell never ran; say why in its place, as the shell would have, and report its usual status. */
         if (stage == SPAWN_CHDIR) dprintf(fd, "bash: cannot enter %s: %s\n", cwd, strerror(spawn_errno));
         else dprintf(fd, "%s: %s\n", shell, strerror(spawn_errno));
     }
     close(fd);
-    free(shell);
-    if (pid < 0 && !stage) {
-        char *msg = fmt("bash: the tool call failed (%s)", strerror(spawn_errno));
-        free(outfile);
-        return msg;
-    }
+    if (pid < 0 && !stage) return fmt("bash: the tool call failed (%s)", strerror(spawn_errno));
     bool killed = false, flooded = false, stopped = false;
     int status = 0, lost = 0;                        /* lost: the errno of a wait that failed */
     double deadline = mono_s() + (double)timeout, nap = 0.002;
@@ -198,25 +181,23 @@ char *tool_bash(Agent *a, const cJSON *args, long timeout, int k, bool *cancelle
     }
     if (stopped || g_cancel) {                      /* the turn ends; the output is not shown to the model */
         *cancelled = true;
-        free(outfile);
         return NULL;
     }
     int rc = pid < 0 ? (stage == SPAWN_CHDIR ? 126 : 127) : lost ? -1
              : WIFEXITED(status) ? WEXITSTATUS(status) : WIFSIGNALED(status) ? -WTERMSIG(status) : -1;
     double dur = now_s() - t1;
-    char *text = read_output(outfile), *prefix = fmt("$ %s\n", cmd);
+    AUTO_FREE char *text = read_output(outfile), *prefix = fmt("$ %s\n", cmd);
     const char *shown_from = starts_with(text, prefix) ? text + strlen(prefix) : text;
-    free(prefix);
     meta_add(a, "bash_calls", 1);
     double limit = jnum(a->cfg, "tool_output_max_chars", 0);
     if (!(limit >= 1 && limit <= 1e9)) limit = DEFAULT_OUTPUT_CHARS;        /* also NaN, before the cast */
-    char *shown = truncate_middle(shown_from, (long)limit, outfile);
-    char *tail = killed ? fmt("[killed after %lds timeout]", timeout)
-                 : flooded ? fmt("[killed after writing more than %d MiB of output, %.1fs]", MAX_OUTPUT_BYTES >> 20,
-                                 dur)
-                 : lost ? fmt("[exit status unknown (%s), %.1fs]", strerror(lost), dur)
-                 : fmt("[exit %d, %.1fs]", rc, dur);
-    char *stripped = str_strip(shown);
+    AUTO_FREE char *shown = truncate_middle(shown_from, (long)limit, outfile);
+    AUTO_FREE char *tail = killed ? fmt("[killed after %lds timeout]", timeout)
+                           : flooded ? fmt("[killed after writing more than %d MiB of output, %.1fs]",
+                                           MAX_OUTPUT_BYTES >> 20, dur)
+                           : lost ? fmt("[exit status unknown (%s), %.1fs]", strerror(lost), dur)
+                           : fmt("[exit %d, %.1fs]", rc, dur);
+    AUTO_FREE char *stripped = str_strip(shown);
     sb out;
     sb_init(&out);
     if (*stripped) {
@@ -226,10 +207,5 @@ char *tool_bash(Agent *a, const cJSON *args, long timeout, int k, bool *cancelle
         sb_addc(&out, '\n');
     }
     sb_adds(&out, tail);
-    free(stripped);
-    free(shown);
-    free(tail);
-    free(text);
-    free(outfile);
     return sb_take(&out);
 }

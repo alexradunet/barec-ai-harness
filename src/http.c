@@ -40,10 +40,10 @@ static size_t on_header(char *data, size_t size, size_t n, void *ctx) {
     for (size_t i = 0; i < sizeof wanted / sizeof wanted[0]; i++) {
         size_t k = strlen(wanted[i].name);
         if (len > k && !strncasecmp(data, wanted[i].name, k)) {
-            char *raw = xstrndup(data + k, len - k), **slot = (char **)((char *)t->res + wanted[i].at);
+            AUTO_FREE char *raw = xstrndup(data + k, len - k);
+            char **slot = (char **)((char *)t->res + wanted[i].at);
             free(*slot);
             *slot = str_strip(raw);
-            free(raw);
         }
     }
     return len;
@@ -171,24 +171,21 @@ void http_result_free(http_result *res) {
 }
 
 cJSON *http_get_json(const char *url, const char *bearer, double timeout_s, char **error) {
-    char *auth = bearer && *bearer ? fmt("Authorization: Bearer %s", bearer) : NULL;
+    AUTO_FREE char *auth = bearer && *bearer ? fmt("Authorization: Bearer %s", bearer) : NULL;
     const char *headers[] = {"Accept: application/json", auth, NULL};
     http_request req = {.url = url, .headers = headers, .timeout_s = timeout_s};
-    http_result res;
+    AUTO(http_result_free) http_result res;
     http_perform(&req, &res);
     cJSON *out = NULL;
     if (res.net != NET_OK) {
         if (error) *error = fmt("could not reach %s (%s)", url, res.error ? res.error : "no answer");
     } else if (res.status < 200 || res.status >= 300) {
-        char *detail = error_detail(res.body.s);
+        AUTO_FREE char *detail = error_detail(res.body.s);
         if (error) *error = fmt("%s answered HTTP %ld: %s", url, res.status, detail);
-        free(detail);
     } else {
         out = cJSON_Parse(res.body.s);
         if (!out && error) *error = fmt("%s did not answer with JSON", url);
     }
-    free(auth);
-    http_result_free(&res);
     return out;
 }
 

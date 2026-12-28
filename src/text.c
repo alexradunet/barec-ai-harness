@@ -20,7 +20,7 @@ char *truncate_middle(const char *text, long limit, const char *full_path) {
 }
 
 char *error_code(const char *body) {
-    cJSON *data = cJSON_Parse(body ? body : "");
+    AUTO_JSON cJSON *data = cJSON_Parse(body ? body : "");
     char *out = NULL;
     if (cJSON_IsObject(data)) {
         const cJSON *err = jobj(data, "error");
@@ -28,12 +28,11 @@ char *error_code(const char *body) {
                            : cJSON_IsString(err) ? err->valuestring : jstr(data, "code");
         if (code) out = xstrdup(code);
     }
-    cJSON_Delete(data);
     return out;
 }
 
 static char *squeeze(const char *text, size_t limit) {
-    sb b;
+    AUTO(sb_free) sb b;
     sb_init(&b);
     bool space = false;
     for (const char *p = text; *p; p++) {
@@ -45,9 +44,7 @@ static char *squeeze(const char *text, size_t limit) {
         space = false;
         sb_addc(&b, *p);
     }
-    char *out = utf8_clip(b.s, limit);
-    sb_free(&b);
-    return out;
+    return utf8_clip(b.s, limit);
 }
 
 /* A gateway puts the service's whole error body inside its own message; the service's message says what is wrong. */
@@ -57,8 +54,8 @@ static char *innermost(const char *message) {
         const char *end = NULL;
         cJSON *inner = cJSON_ParseWithOpts(start, &end, false);
         if (cJSON_IsObject(inner) || cJSON_IsArray(inner)) {
-            char *text = json_dump(inner, 0), *deeper = error_detail(text);
-            free(text);
+            AUTO_FREE char *text = json_dump(inner, 0);
+            char *deeper = error_detail(text);
             cJSON_Delete(inner);
             if (strcmp(deeper, "no details") && deeper[0] != '{') return deeper;
             free(deeper);
@@ -70,8 +67,8 @@ static char *innermost(const char *message) {
 }
 
 char *error_detail(const char *body) {
-    char *text = str_strip(body ? body : "");
-    cJSON *data = cJSON_Parse(text);
+    AUTO_FREE char *text = str_strip(body ? body : "");
+    AUTO_JSON cJSON *data = cJSON_Parse(text);
     const cJSON *top = cJSON_IsArray(data) && data->child ? data->child : data;
     char *out = NULL;
     if (cJSON_IsObject(top)) {
@@ -83,25 +80,21 @@ char *error_detail(const char *body) {
             static const char *keys[] = {"message", "detail", "error_description"};
             for (int i = 0; i < 3 && !out; i++) {
                 const char *value = jstr(inner, keys[i]);
-                char *stripped = value ? str_strip(value) : NULL;
+                AUTO_FREE char *stripped = value ? str_strip(value) : NULL;
                 if (stripped && *stripped) out = innermost(value);
-                free(stripped);
             }
         }
         if (!out && jstr(top, "detail")) out = innermost(jstr(top, "detail"));
     }
-    cJSON_Delete(data);
     if (!out) {
         const char *open = ci_find(text, "<title>"), *close = open ? ci_find(open, "</title>") : NULL;
         if (open && close) {
-            char *title = xstrndup(open + 7, (size_t)(close - open - 7)), *stripped = str_strip(title);
+            AUTO_FREE char *title = xstrndup(open + 7, (size_t)(close - open - 7)), *stripped = str_strip(title);
             out = utf8_clip(stripped, 200);
-            free(title);
-            free(stripped);
         }
     }
     if (!out) {
-        sb plain;
+        AUTO(sb_free) sb plain;
         sb_init(&plain);
         bool tag = false;
         for (const char *p = text; *p; p++) {
@@ -110,13 +103,11 @@ char *error_detail(const char *body) {
             else if (!tag) sb_addc(&plain, *p);
         }
         out = squeeze(plain.s, 400);
-        sb_free(&plain);
         if (!*out) {
             free(out);
             out = xstrdup("no details");
         }
     }
-    free(text);
     return out;
 }
 
@@ -155,7 +146,8 @@ char *url_netloc(const char *url) {
 }
 
 char *url_host(const char *url) {
-    char *netloc = url_netloc(url), *host = netloc, *at = strrchr(netloc, '@');
+    AUTO_FREE char *netloc = url_netloc(url);
+    char *host = netloc, *at = strrchr(netloc, '@');
     if (at) host = at + 1;
     char *out;
     if (*host == '[') {
@@ -165,6 +157,5 @@ char *url_host(const char *url) {
     }
     for (char *p = out; *p; p++)
         if (*p >= 'A' && *p <= 'Z') *p = (char)(*p + 32);
-    free(netloc);
     return out;
 }

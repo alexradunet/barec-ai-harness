@@ -68,7 +68,7 @@ cJSON *chat_open_calls(const cJSON *items) {
 
 /* Missing tool messages go right after their assistant message, which must be followed by tool messages. */
 int chat_pair_calls(cJSON *items, const char *text) {
-    cJSON *missing = chat_open_calls(items);
+    AUTO_JSON cJSON *missing = chat_open_calls(items);
     int added = 0;
     for (int i = 0; i < cJSON_GetArraySize(items); i++) {
         cJSON *it = cJSON_GetArrayItem(items, i);
@@ -86,7 +86,6 @@ int chat_pair_calls(cJSON *items, const char *text) {
         }
         i = at;
     }
-    cJSON_Delete(missing);
     return added;
 }
 
@@ -142,11 +141,10 @@ int chat_strip_reasoning(cJSON *items) {
 #define FILL_EMPTY "^(deepseek-(reasoner|r[0-9]|v[4-9])|kimi-k[2-9]|glm-)"
 
 static char *model_slug(const char *model) {
-    char *low = str_lower(model ? model : "");
+    AUTO_FREE char *low = str_lower(model ? model : "");
     const char *slash = strrchr(low, '/');
     char *slug = xstrdup(slash ? slash + 1 : low);
     slug[strcspn(slug, "@")] = 0;
-    free(low);
     return slug;
 }
 
@@ -182,7 +180,7 @@ static void effort_fields(cJSON *body, const cJSON *cfg) {
 
 cJSON *chat_body(Agent *a) {
     const cJSON *cfg = a->cfg;
-    char *slug = model_slug(jstr(cfg, "model"));
+    AUTO_FREE char *slug = model_slug(jstr(cfg, "model"));
     bool send_reasoning, fill_empty;
     sends_reasoning(jobj(cfg, "send_reasoning"), slug, &send_reasoning, &fill_empty);
     cJSON *messages = cJSON_CreateArray(), *system = cJSON_CreateObject();
@@ -207,9 +205,8 @@ cJSON *chat_body(Agent *a) {
                 jset_str(m, "reasoning_content", jstr(m, "reasoning") ? jstr(m, "reasoning") : "");
         } else if (role_is(m, "tool")) {
             /* A tool result the model wrote as content parts is refused by a server that wants a string there. */
-            char *text = chat_text(jobj(m, "content"));
+            AUTO_FREE char *text = chat_text(jobj(m, "content"));
             jset_str(m, "content", text);
-            free(text);
         }
         cJSON_AddItemToArray(messages, m);
     }
@@ -229,7 +226,6 @@ cJSON *chat_body(Agent *a) {
     const cJSON *extra;
     cJSON_ArrayForEach(extra, jobj(cfg, "request_extra"))            /* the person's own fields always win */
         jset(body, extra->string, cJSON_Duplicate(extra, true));
-    free(slug);
     return body;
 }
 
@@ -336,43 +332,36 @@ static void add_call_delta(chat_stream *st, const cJSON *tc) {
 /* An error member as the body of a failure, {"error": {...}} whatever shape the server gave it; *code gets its code or
    type. */
 static char *wrap_error(const cJSON *error, char **code) {
-    cJSON *wrap = cJSON_CreateObject(), *err;
+    AUTO_JSON cJSON *wrap = cJSON_CreateObject();
+    cJSON *err;
     if (cJSON_IsObject(error)) {
         err = cJSON_Duplicate(error, true);
     } else {
-        char *text = cJSON_IsString(error) ? xstrdup(error->valuestring) : json_dump(error, 0);
+        AUTO_FREE char *text = cJSON_IsString(error) ? xstrdup(error->valuestring) : json_dump(error, 0);
         err = cJSON_CreateObject();
         cJSON_AddStringToObject(err, "message", text);
-        free(text);
     }
     const char *named = jget_truthy(err, "code") ? jstr(err, "code") : jstr(err, "type");
     *code = named ? xstrdup(named) : NULL;
     cJSON_AddItemToObject(wrap, "error", err);
-    char *body = json_dump(wrap, JF_ASCII);
-    cJSON_Delete(wrap);
-    return body;
+    return json_dump(wrap, JF_ASCII);
 }
 
 static void on_event(void *ctx, const char *event, const char *data) {
     (void)event;
     chat_stream *st = ctx;
     if (st->done || st->fail_body) return;
-    char *trimmed = str_strip(data);
+    AUTO_FREE char *trimmed = str_strip(data);
     bool end = !strcmp(trimmed, "[DONE]");
-    free(trimmed);
     if (end) {
         st->done = true;
         return;
     }
-    cJSON *chunk = cJSON_Parse(data);
-    if (!cJSON_IsObject(chunk)) {
-        cJSON_Delete(chunk);
-        return;
-    }
+    AUTO_JSON cJSON *chunk = cJSON_Parse(data);
+    if (!cJSON_IsObject(chunk)) return;
     const cJSON *error = jobj(chunk, "error");
     if (jtruthy(error)) {
         st->fail_body = wrap_error(error, &st->fail_code);
-        cJSON_Delete(chunk);
         return;
     }
     if (jget_truthy(chunk, "model") && jstr(chunk, "model")) {
@@ -403,7 +392,6 @@ static void on_event(void *ctx, const char *event, const char *data) {
             st->finish = xstrdup(jstr(choice, "finish_reason"));
         }
     }
-    cJSON_Delete(chunk);
 }
 
 /* Ids unique across the transcript: a result is paired with its call by id, so an id an earlier reply also used
@@ -526,12 +514,12 @@ static const char *net_problem(const http_result *res, char **owned) {
 
 static void send_once(Agent *a, const char *token, CallResult *out, bool *retry_plain) {
     const cJSON *cfg = a->cfg;
-    char *url = api_url(jstr(cfg, "api_base"), "/chat/completions");
-    char *auth = token ? fmt("Authorization: Bearer %s", token) : NULL;
-    cJSON *body = chat_body(a);
-    char *raw = json_dump(body, JF_TIGHT);
+    AUTO_FREE char *url = api_url(jstr(cfg, "api_base"), "/chat/completions");
+    AUTO_FREE char *auth = token ? fmt("Authorization: Bearer %s", token) : NULL;
+    AUTO_JSON cJSON *body = chat_body(a);
+    AUTO_FREE char *raw = json_dump(body, JF_TIGHT);
     const char *headers[] = {"Content-Type: application/json", auth, NULL};
-    http_result res;
+    AUTO(http_result_free) http_result res;
     chat_stream *st = chat_stream_new(a);
     answer in = {.st = st, .res = &res, .wants_stream = jget_truthy(body, "stream")};
     sb_init(&in.raw);
@@ -541,7 +529,7 @@ static void send_once(Agent *a, const char *token, CallResult *out, bool *retry_
     http_perform(&req, &res);
     if (in.streaming) chat_stream_end(st);
     bool complete = st->done || st->finish || st->fail_body;
-    char *owned = NULL;
+    AUTO_FREE char *owned = NULL;
     out->retry_after = -1;
     if (res.net == NET_CANCELLED || g_cancel) {
         out->kind = CALL_CANCELLED;
@@ -584,13 +572,12 @@ static void send_once(Agent *a, const char *token, CallResult *out, bool *retry_
         }
     } else {
         /* A server that ignored "stream" answers with one JSON document, which must be a finished response. */
-        cJSON *data = cJSON_Parse(in.raw.s);
+        AUTO_JSON cJSON *data = cJSON_Parse(in.raw.s);
         const cJSON *choice = cJSON_GetArrayItem(jobj(data, "choices"), 0);
         if (!data) {
-            char *why = json_error(in.raw.s);
+            AUTO_FREE char *why = json_error(in.raw.s);
             out->kind = CALL_UNREADABLE;
             out->body = fmt("the API returned a response that could not be parsed (%s)", why ? why : "not JSON");
-            free(why);
         } else if (!cJSON_IsObject(data)) {
             out->kind = CALL_INTERRUPTED;
             out->body = xstrdup("the API returned something else than a response object");
@@ -599,28 +586,19 @@ static void send_once(Agent *a, const char *token, CallResult *out, bool *retry_
             out->body = wrap_error(jobj(data, "error"), &out->code);
         } else if (!cJSON_IsObject(jobj(choice, "message")) || !jobj(choice, "finish_reason")
                    || cJSON_IsNull(jobj(choice, "finish_reason"))) {
-            char *text = json_dump(data, JF_ASCII), *cut = utf8_clip(text, 500);
+            AUTO_FREE char *text = json_dump(data, JF_ASCII), *cut = utf8_clip(text, 500);
             out->kind = CALL_INTERRUPTED;
             out->body = fmt("the API returned an unfinished response: %s", cut);
-            free(text);
-            free(cut);
         } else {
             out->kind = CALL_OK;
             reply_from_json(data, &out->reply);
         }
         if (out->kind == CALL_INTERRUPTED && !out->problem)
             out->problem = xstrdup("the connection was cut before the reply was finished");
-        cJSON_Delete(data);
     }
     if (out->body && !out->code && out->kind == CALL_HTTP) out->code = error_code(out->body);
-    free(owned);
-    free(url);
-    free(auth);
-    free(raw);
-    cJSON_Delete(body);
     chat_stream_free(st);
     sb_free(&in.raw);
-    http_result_free(&res);
 }
 
 void call_result_free(CallResult *r) {

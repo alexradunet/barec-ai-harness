@@ -35,6 +35,15 @@ void *xmalloc(size_t n);
 void *xrealloc(void *p, size_t n);
 void *xreallocarray(void *p, size_t n, size_t size);  /* n * size, aborting on overflow */
 
+/* AUTO(f) before a local's declaration: f(&local) runs at the end of its scope, on every way out of it, last declared
+   first. It covers every variable of the declaration, so each needs a value there. What outlives the scope (returned,
+   stored, given away) is declared without it. exit, _exit and abort skip it. */
+#define AUTO(f) __attribute__((cleanup(f)))
+#define AUTO_FREE AUTO(free_str)
+#define AUTO_JSON AUTO(free_json)
+void free_str(char **s);        /* char **, not void *: an array in the same declaration then does not compile */
+void free_json(cJSON **v);
+
 typedef struct {
     char **v;
     size_t n, cap;

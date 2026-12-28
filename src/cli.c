@@ -27,46 +27,40 @@ static bool number(const char *text, int *out) {
 /* ---- models ---------------------------------------------------------------------------------------------------- */
 /* The address and key a new session here would use. */
 static cJSON *connection(const cJSON *overrides) {
-    cJSON *settings = load_settings(), *c = default_config();
+    AUTO_JSON cJSON *settings = load_settings();
+    cJSON *c = default_config();
     for (const Setting *s = SETTINGS; s->key; s++) {
         if (!s->flag) continue;
         const cJSON *v = jobj(overrides, s->key) ? jobj(overrides, s->key) : jobj(settings, s->key);
         if (v) jset(c, s->key, cJSON_Duplicate(v, true));
         else if (!strcmp(s->key, "model")) jset(c, "model", cJSON_CreateNull());
     }
-    cJSON_Delete(settings);
     return c;
 }
 
 static int cli_models(int argc, char **argv, const cJSON *overrides) {
     (void)argv;
     if (argc > 1) return usage("models");
-    cJSON *cfg = connection(overrides);
-    strlist ids = {0};
-    char *error = NULL;
+    AUTO_JSON cJSON *cfg = connection(overrides);
+    AUTO(sl_free) strlist ids = {0};
+    AUTO_FREE char *error = NULL;
     int rc = 0;
     if (!jget_truthy(cfg, "api_base")) {
         fprintf(stderr, "barec: %s\n", NO_SERVER);
-        cJSON_Delete(cfg);
         return EXIT_ERROR;
     }
-    char *key = config_api_key(cfg, &error);
+    AUTO_FREE char *key = config_api_key(cfg, &error);
     if (error || !fetch_models(jstr(cfg, "api_base"), key, 10, &ids, &error)) {
         fprintf(stderr, "Could not list the models at %s: %s\n", jstr(cfg, "api_base"), error ? error : "no answer");
         rc = 1;
     } else {
         /* ids come from the server: a script gets them as sent, a terminal without their escape sequences */
         for (size_t i = 0; i < ids.n; i++) {
-            char *shown = isatty(1) ? strip_controls(ids.v[i]) : xstrdup(ids.v[i]);
+            AUTO_FREE char *shown = isatty(1) ? strip_controls(ids.v[i]) : xstrdup(ids.v[i]);
             puts(shown);
-            free(shown);
         }
         if (!ids.n) fputs("The server lists no models.\n", stderr);
     }
-    free(key);
-    free(error);
-    sl_free(&ids);
-    cJSON_Delete(cfg);
     return rc;
 }
 
@@ -102,14 +96,13 @@ static int cli_sessions(int argc, char **argv, const cJSON *overrides) {
             localtime_r(&t, &tm);
             strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
             /* a title is the first words of a message, which may hold anything */
-            char *clean = strip_controls(*rows[i].title ? rows[i].title : "(untitled)"), *title = utf8_clip(clean, 60);
-            char *host = strip_controls(rows[i].host);  /* the folder of the machine it is from, synced from anywhere */
-            free(clean);
+            AUTO_FREE char *clean = strip_controls(*rows[i].title ? rows[i].title : "(untitled)");
+            AUTO_FREE char *title = utf8_clip(clean, 60);
+            /* the folder of the machine it is from, synced from anywhere */
+            AUTO_FREE char *host = strip_controls(rows[i].host);
             printf("%s  %s  %4lld calls  %6.2fM in  %s%s%s%s%s%s\n", rows[i].id, when, rows[i].model_calls,
                    (double)rows[i].input_tokens / 1e6, title, *host ? "  (" : "", host, *host ? ")" : "",
                    all ? "  " : "", all ? rows[i].cwd : "");
-            free(host);
-            free(title);
         }
         if (!n) puts(all ? "No sessions yet." : "No sessions here yet.");
         session_list_free(rows, n);
@@ -122,21 +115,19 @@ static int cli_sessions(int argc, char **argv, const cJSON *overrides) {
         return 1;
     }
     if (session_foreign(d)) {       /* the deletion would reach that machine, where the session may be open */
-        char *parent = path_dir(d), *host = strip_controls(path_base(parent));
+        AUTO_FREE char *parent = path_dir(d), *host = strip_controls(path_base(parent));
         fprintf(stderr, "Session %s is %s's: delete it there. This machine changes only its own sessions.\n",
                 path_base(d), host);
-        free(host);
-        free(parent);
         free(d);
         return 1;
     }
     int rc = 0;
     /* held while deleting, so that no barec opens it meanwhile; a folder without a lock file has none to hold */
-    char *lock = path_join(d, LOCK_FILE), *error = NULL;
+    AUTO_FREE char *lock = path_join(d, LOCK_FILE);
+    AUTO_FREE char *error = NULL;
     int fd = -1;
     if (is_file(lock) && (rc = session_lock(d, &fd, &error)) != 0) {
         fprintf(stderr, "%s\n", error);
-        free(error);
     } else {
         SessionInfo info;
         bool known = session_info(d, &info);
@@ -154,18 +145,16 @@ static int cli_sessions(int argc, char **argv, const cJSON *overrides) {
         }
         if (known) session_info_free(&info);
         if (rc == 0) {
-            char *name = xstrdup(path_base(d));
+            AUTO_FREE char *name = xstrdup(path_base(d));
             if (rm_rf(d) != 0) {
                 fprintf(stderr, "Could not delete all of %s: %s\n", d, strerror(errno));
                 rc = 1;
             } else {
                 printf("Deleted %s\n", name);
             }
-            free(name);
         }
         session_unlock(&fd);
     }
-    free(lock);
     free(d);
     return rc;
 }
@@ -182,21 +171,17 @@ static int cli_skills(int argc, char **argv, const cJSON *overrides) {
     Skill *found = skills_find(cwd, trusted, &n);
     bool own = false;
     for (size_t i = 0; i < n; i++) {
-        char *clean = strip_controls(found[i].description), *about = utf8_clip(clean, 100);
-        char *name = strip_controls(found[i].name);
-        free(clean);
+        AUTO_FREE char *clean = strip_controls(found[i].description), *about = utf8_clip(clean, 100);
+        AUTO_FREE char *name = strip_controls(found[i].name);
         printf("%s  %s%s\n    %s\n", name, about, found[i].builtin ? " (built in)" : "", found[i].path);
-        free(name);
-        free(about);
         own = own || !found[i].builtin;
     }
     if (!own) {
         puts("No skills of your own. A skill is a directory with a SKILL.md that opens with `name:` and "
              "`description:`, in:");
-        strlist dirs = {0};
+        AUTO(sl_free) strlist dirs = {0};
         skill_dirs(cwd, trusted, &dirs);
         for (size_t i = 0; i < dirs.n; i++) printf("  %s\n", dirs.v[i]);
-        sl_free(&dirs);
     }
     if (!trusted) puts("This folder is not trusted, so its own skills are left out.");
     skills_free(found, n);
@@ -213,9 +198,11 @@ static int cli_fold(int argc, char **argv, const cJSON *overrides) {
     if (argc != 4 || !number(argv[2], &turn)) return usage("fold");
     const char *path = argv[1], *from = strcmp(argv[3], "-") ? argv[3] : "/dev/stdin";
     size_t len = 0;
-    char *raw = read_file(path, &len), *text = read_file(from, NULL), *summary = text ? str_strip(text) : NULL;
-    char *mark = fmt("[harness] turn %d |", turn), *why = NULL, *bad = NULL;
-    cJSON *items = raw ? transcript_parse(raw, len, &bad) : NULL;
+    AUTO_FREE char *raw = read_file(path, &len);
+    AUTO_FREE char *text = read_file(from, NULL);
+    AUTO_FREE char *summary = text ? str_strip(text) : NULL;
+    AUTO_FREE char *mark = fmt("[harness] turn %d |", turn), *why = NULL, *bad = NULL;
+    AUTO_JSON cJSON *items = raw ? transcript_parse(raw, len, &bad) : NULL;
     int cut = -1, n = cJSON_GetArraySize(items);
     for (int i = 1; i < n; i++) {
         const cJSON *it = cJSON_GetArrayItem(items, i);
@@ -231,27 +218,18 @@ static int cli_fold(int argc, char **argv, const cJSON *overrides) {
     else if (!summary || !*summary) why = fmt("the summary (%s) is empty", argv[3]);
     if (!why) {
         for (int i = cut; i >= 1; i--) cJSON_DeleteItemFromArray(items, i);
-        char *body = fmt("[summary of turns 1-%d]\n%s", turn, summary);
+        AUTO_FREE char *body = fmt("[summary of turns 1-%d]\n%s", turn, summary);
         cJSON *note = cJSON_CreateObject();
         cJSON_AddStringToObject(note, "role", "user");
         cJSON_AddStringToObject(note, "content", body);
         cJSON_InsertItemInArray(items, 1, note);
-        free(body);
-        cJSON *data = cJSON_CreateObject();
+        AUTO_JSON cJSON *data = cJSON_CreateObject();
         cJSON_AddItemReferenceToObject(data, "items", items);
         if (json_save(path, data, JF_INDENT) != 0) why = fmt("cannot write %s: %s", path, strerror(errno));
         else printf("fold: %d -> %d items\n", n, cJSON_GetArraySize(items));
-        cJSON_Delete(data);
     }
     int rc = why ? 1 : 0;
     if (why) fprintf(stderr, "barec fold: %s\n", why);
-    free(why);
-    free(bad);
-    free(mark);
-    cJSON_Delete(items);
-    free(summary);
-    free(text);
-    free(raw);
     return rc;
 }
 

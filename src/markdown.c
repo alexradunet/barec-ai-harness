@@ -141,7 +141,7 @@ static void newline(Md *m) {
    style it had there. A word longer than the line is left to the terminal. */
 static void wrap_if_over(Md *m) {
     if (!m->has_brk || m->look->width <= 0 || m->col <= m->look->width) return;
-    char *tail = xstrdup(m->out.s + m->brk + 1);
+    AUTO_FREE char *tail = xstrdup(m->out.s + m->brk + 1);
     char now[sizeof m->sgr], then[sizeof m->brk_sgr];
     snprintf(now, sizeof now, "%s", m->sgr);
     snprintf(then, sizeof then, "%s", m->brk_sgr);
@@ -155,7 +155,6 @@ static void wrap_if_over(Md *m) {
     sb_adds(&m->out, tail);
     sgr_set(m, now);
     m->col += moved;
-    free(tail);
 }
 
 /* Text of one line. Code keeps its lines as written: a break would change what is copied from it. */
@@ -316,13 +315,12 @@ static void table_draw(Md *m) {
         newline(m);
         if (m->rows[r].head) {
             line_start(m);
-            sb strip = {0};
+            AUTO(sb_free) sb strip = {0};
             for (int c = 0; c < m->ncols; c++) {
                 if (c) sb_adds(&strip, "\xe2\x94\x80\xe2\x94\xbc\xe2\x94\x80");    /* ─┼─ */
                 for (size_t k = 0; k < w[c]; k++) sb_adds(&strip, "\xe2\x94\x80");
             }
             colored(m, m->look->rail, strip.s ? strip.s : "");
-            sb_free(&strip);
             newline(m);
         }
     }
@@ -381,10 +379,9 @@ static int on_enter_block(MD_BLOCKTYPE type, void *detail, void *ud) {
         gap(m);
         line_start(m);
         int width = m->look->width > 0 && m->look->width < HR_MAX ? m->look->width : HR_MAX;
-        sb rule = {0};
+        AUTO(sb_free) sb rule = {0};
         for (int i = 0; i < width - 2 * m->depth; i++) sb_adds(&rule, "\xe2\x94\x80");
         colored(m, m->look->rail, rule.s ? rule.s : "");
-        sb_free(&rule);
         newline(m);
         m->any = true;
         m->fresh = false;
@@ -457,10 +454,9 @@ static int on_leave_block(MD_BLOCKTYPE type, void *detail, void *ud) {
     case MD_BLOCK_TH:
     case MD_BLOCK_TD:
         if (m->nrows) {
-            char *text = str_strip(m->cell.s ? m->cell.s : "");
+            AUTO_FREE char *text = str_strip(m->cell.s ? m->cell.s : "");
             sb_add(&m->rows[m->nrows - 1].cells, text, strlen(text) + 1);
             m->rows[m->nrows - 1].n++;
-            free(text);
         }
         sb_free(&m->cell);
         m->in_cell = false;
@@ -531,9 +527,8 @@ static int on_leave_span(MD_SPANTYPE type, void *detail, void *ud) {
             } else {
                 style_now(m, false);
                 puts_(m, " ");
-                char *paren = fmt("(%s)", m->href);
+                AUTO_FREE char *paren = fmt("(%s)", m->href);
                 colored(m, "2", paren);
-                free(paren);
             }
         }
         break;
@@ -545,7 +540,7 @@ static int on_leave_span(MD_SPANTYPE type, void *detail, void *ud) {
 
 char *markdown_render(const char *text, size_t n, const MdLook *look) {
     ControlFilter filter = {0};
-    sb clean;                               /* before the parse: only the styles added here reach the terminal */
+    AUTO(sb_free) sb clean;                 /* before the parse: only the styles added here reach the terminal */
     sb_init(&clean);
     strip_feed(&filter, text, n, &clean);
     Md m = {.look = look, .col0 = true, .fresh = true};
@@ -571,6 +566,5 @@ char *markdown_render(const char *text, size_t n, const MdLook *look) {
     sb_free(&m.cell);
     sb_free(&m.link_text);
     free(m.href);
-    sb_free(&clean);
     return sb_take(&m.out);
 }

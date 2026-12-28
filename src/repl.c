@@ -32,25 +32,22 @@ static void say(Repl *r, const char *format, ...) {
     render_close_line(&r->r);
     va_list ap;
     va_start(ap, format);
-    char *text = vfmt(format, ap), *clean = strip_controls(text);
+    AUTO_FREE char *text = vfmt(format, ap), *clean = strip_controls(text);
     va_end(ap);
     render_write(&r->r, clean);
-    free(clean);
     fputc('\n', r->r.out);
     r->r.midline = false;
     render_shown(&r->r);
     fflush(r->r.out);
-    free(text);
 }
 
 static void dim(Repl *r, const char *format, ...) __attribute__((format(printf, 2, 3)));
 static void dim(Repl *r, const char *format, ...) {
     va_list ap;
     va_start(ap, format);
-    char *text = vfmt(format, ap);
+    AUTO_FREE char *text = vfmt(format, ap);
     va_end(ap);
     render_dim(&r->r, text);
-    free(text);
 }
 
 /* ---- the prompt ------------------------------------------------------------------------------------------------ */
@@ -310,14 +307,12 @@ static int query_terminal_theme(Repl *r) {
 /* ---- @path mentions ---------------------------------------------------------------------------------------------
    The text typed reaches the model as typed: the model reads the file itself. These only help the person write it. */
 static char *mention_match(const char *text, int state) {
-    char *name = rl_filename_completion_function(text + 1, state);
+    AUTO_FREE char *name = rl_filename_completion_function(text + 1, state);
     if (!name) return NULL;
     /* readline stats "@name", which is no file, so it would append a space where a folder wants its slash */
     struct stat st;
     bool folder = stat(name, &st) == 0 && S_ISDIR(st.st_mode);
-    char *with_at = fmt("@%s%s", name, folder && !ends_with(name, "/") ? "/" : "");
-    free(name);
-    return with_at;
+    return fmt("@%s%s", name, folder && !ends_with(name, "/") ? "/" : "");
 }
 
 static char **complete_mention(const char *text, int start, int end) {
@@ -365,20 +360,17 @@ static int open_session(Repl *r, char *dir, const cJSON *overrides) {
 
 /* Another session keeps the API it started with, as a resumed one does at startup. */
 static int open_existing(Repl *r, char *dir) {
-    cJSON *own = cJSON_Duplicate(r->overrides, true);
-    strlist ignored = {0};
+    AUTO_JSON cJSON *own = cJSON_Duplicate(r->overrides, true);
+    AUTO(sl_free) strlist ignored = {0};
     drop_fixed_overrides(own, &ignored);
-    sl_free(&ignored);
-    int rc = open_session(r, dir, own);
-    cJSON_Delete(own);
-    return rc;
+    return open_session(r, dir, own);
 }
 
 /* A session of another folder: the commands the person runs, @ files, skills and trust follow the model there. The
    process folder moves too, as the @path completion is relative to it. */
 static void follow_workdir(Repl *r) {
     const char *work = jstr(r->a->cfg, "workdir");
-    char *here = work && *work ? realpath(work, NULL) : NULL, *now = realpath(r->cwd, NULL);
+    AUTO_FREE char *here = work && *work ? realpath(work, NULL) : NULL, *now = realpath(r->cwd, NULL);
     if (work && *work && (!here || !now || strcmp(here, now))) {
         if (here && chdir(here) == 0) {
             free(r->cwd);
@@ -388,8 +380,6 @@ static void follow_workdir(Repl *r) {
             say(r, "This session worked in %s, which is gone: commands and @ files stay in %s.", work, r->cwd);
         }
     }
-    free(here);
-    free(now);
 }
 
 static bool trusted(const Repl *r) {
@@ -400,16 +390,14 @@ static void banner(Repl *r, bool resumed) {
     const char *model = jstr(r->a->cfg, "model") ? jstr(r->a->cfg, "model") : "";
     say(r, "barec %s \xc2\xb7 %s \xc2\xb7 %s", BAREC_VERSION, model, r->cwd);
     if (resumed) {
-        char *title = first_user_text(r->dir);
+        AUTO_FREE char *title = first_user_text(r->dir);
         dim(r, "resumed %s (%d items)%s%s", path_base(r->dir), cJSON_GetArraySize(r->a->items), *title ? ": " : "",
             title);
-        free(title);
     } else {
         dim(r, "/help lists the commands; Ctrl-C stops the model, Ctrl-D leaves");
     }
-    char *small = window_warning(r->a->cfg);
+    AUTO_FREE char *small = window_warning(r->a->cfg);
     if (small) dim(r, "%s", small);
-    free(small);
 }
 
 /* ---- a turn ---------------------------------------------------------------------------------------------------- */
@@ -443,9 +431,8 @@ static void send(Repl *r, const char *text) {
         if (strcmp(out.status, "done")) say(r, "%s: %s", out.status, out.summary ? out.summary : "");
         else if (!quiet) say(r, "%s", out.summary);                                    /* a reply not streamed */
         if (r->show_stats) {
-            char *line = status_text(r->a);
+            AUTO_FREE char *line = status_text(r->a);
             dim(r, "%s", line);
-            free(line);
         }
     }
     int echo_error = tcsetattr(0, TCSANOW, &saved) == 0 ? 0 : errno;
@@ -459,28 +446,24 @@ static void cmd_status(Repl *r, const char *arg) {
     (void)arg;
     const cJSON *c = r->a->cfg;
     const char *env = jstr(c, "api_key_env");
-    char *line = status_text(r->a);
+    AUTO_FREE char *line = status_text(r->a);
     say(r, "session  %s", r->dir);
     say(r, "folder   %s%s", r->cwd, trusted(r) ? "" : " (not trusted: its AGENTS.md and skills are left out)");
     say(r, "server   %s", jstr(c, "api_base") ? jstr(c, "api_base") : "");
-    char *key = config_api_key(c, NULL);
+    AUTO_FREE char *key = config_api_key(c, NULL);
     if (env && *env) say(r, "key      $%s (%s)", env, key ? "set" : "not set");
     else say(r, "key      none");
-    free(key);
     say(r, "now      %s", line);
-    free(line);
 }
 
 /* Runs `program path` with the terminal handed over until it ends; false when it did not run or failed. */
 static bool run_on_file(const char *program, const char *path) {
-    char *quoted = shell_quote(path), *command = fmt("%s %s", program, quoted);
+    AUTO_FREE char *quoted = shell_quote(path), *command = fmt("%s %s", program, quoted);
     char *argv[] = {"sh", "-c", command, NULL};
     pid_t pid = spawn_child("/bin/sh", argv, NULL, NULL);
     int status = 0;
     while (pid > 0 && waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     g_cancel = 0;
-    free(command);
-    free(quoted);
     return pid > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
@@ -488,32 +471,29 @@ static void cmd_edit(Repl *r, const char *arg) {
     (void)arg;
     const char *editor = editor_command("vi");
     /* the file is written first when the session has none yet */
-    char *path = path_join(r->dir, "transcript.json");
+    AUTO_FREE char *path = path_join(r->dir, "transcript.json");
     if (!path_exists(path) && (agent_save_transcript(r->a, true) != 0 || agent_save_meta(r->a) != 0))
         say(r, "/edit: %s", r->a->io_error);
     else if (!run_on_file(editor, path)) say(r, "/edit failed: `%s` did not run", editor);
     else dim(r, "an edited transcript is loaded with your next message");
-    free(path);
 }
 
 /* "  (desktop)" after a session of another machine's folder; "" for this machine's. */
 static char *host_tag(const SessionInfo *s) {
     if (!*s->host) return xstrdup("");
-    char *clean = strip_controls(s->host), *out = fmt("  (%s)", clean);    /* a folder synced from anywhere */
-    free(clean);
-    return out;
+    AUTO_FREE char *clean = strip_controls(s->host);    /* a folder synced from anywhere */
+    return fmt("  (%s)", clean);
 }
 
 /* Another machine's session is carried on in a copy of this machine's: its folder is that machine's alone. Takes
    pick; what to open, or NULL after saying why there is nothing. */
 static char *here_to_open(Repl *r, char *pick) {
     if (!session_foreign(pick)) return pick;
-    char *error = NULL;
+    AUTO_FREE char *error = NULL;
     int code = 0;
     char *copy = session_adopt(pick, &error, &code);
     if (!copy) say(r, "/resume failed: %s", error);
     else dim(r, "%s is another machine's: going on in this machine's copy, %s", path_base(pick), path_base(copy));
-    free(error);
     free(pick);
     return copy;
 }
@@ -537,10 +517,9 @@ static void cmd_resume(Repl *r, const char *arg) {
             struct tm tm = {0};
             localtime_r(&t, &tm);
             strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
-            char *title = utf8_clip(*rows[i].title ? rows[i].title : "(untitled)", 60), *host = host_tag(&rows[i]);
+            AUTO_FREE char *title = utf8_clip(*rows[i].title ? rows[i].title : "(untitled)", 60);
+            AUTO_FREE char *host = host_tag(&rows[i]);
             say(r, "%3zu  %s  %s%s%s", i + 1, when, title, host, !strcmp(rows[i].path, r->dir) ? "  (this one)" : "");
-            free(host);
-            free(title);
         }
         dim(r, "/resume N switches to one");
     }
@@ -583,12 +562,11 @@ static void cmd_fork(Repl *r, const char *arg) {
         free(error);
         return;
     }
-    char *before = xstrdup(path_base(r->dir));
+    AUTO_FREE char *before = xstrdup(path_base(r->dir));
     if (open_existing(r, copy) == 0) {
         follow_workdir(r);
         say(r, "Forked %s into %s.", before, path_base(r->dir));
     }
-    free(before);
 }
 
 static void cmd_rename(Repl *r, const char *arg) {
@@ -675,20 +653,18 @@ static void cmd_help(Repl *r, const char *arg) {
 /* Returns false when the line was not one of the session's own commands. */
 static bool command(Repl *r, const char *line) {
     size_t head = strcspn(line, " \t");
-    char *name = xstrndup(line, head), *arg = str_strip(line + head);
+    AUTO_FREE char *name = xstrndup(line, head), *arg = str_strip(line + head);
     bool known = false;
     for (size_t i = 0; i < REPL_TABLE_N && !known; i++) {
         if (strcmp(name, REPL_TABLE[i].name)) continue;
         known = true;
         REPL_TABLE[i].run(r, arg);
     }
-    free(name);
-    free(arg);
     return known;
 }
 
 static void handle(Repl *r, const char *raw) {
-    char *text = str_strip(raw);
+    AUTO_FREE char *text = str_strip(raw);
     /* a line that begins with a space is a message whatever it starts with */
     bool literal = raw[0] == ' ' || raw[0] == '\t';
     if (!*text) {
@@ -702,18 +678,16 @@ static void handle(Repl *r, const char *raw) {
     } else {
         send(r, text);
     }
-    free(text);
 }
 
 /* The first time in a folder: whether the person trusts what is in it. 1 yes, 0 no, -1 backed out, -2 Ctrl-C. */
 static int ask_trust(const char *cwd) {
-    char *key = project_root(cwd, NULL);
+    AUTO_FREE char *key = project_root(cwd, NULL);
     printf("Do you trust the files in this folder?\n  %s\n"
            "Either way, commands run with your permissions: barec has no sandbox. Use a container for code you do "
            "not trust.\n"
            "  y  yes, I trust this folder: its AGENTS.md and project skills are loaded\n"
            "  n  no: its AGENTS.md and project skills are left out\n", key);
-    free(key);
     int answer = -1;
     bool stopped = false;
     char *line = read_line("[y/n] ", &stopped);
@@ -722,9 +696,8 @@ static int ask_trust(const char *cwd) {
     else if (line && (line[0] == 'n' || line[0] == 'N')) answer = 0;
     free(line);
     if (answer >= 0) {
-        char *error = NULL;
+        AUTO_FREE char *error = NULL;
         if (set_trust(cwd, answer == 1, &error) != 0) fprintf(stderr, "%s\n", error ? error : "not saved");
-        free(error);
     }
     return answer;
 }
@@ -739,14 +712,13 @@ static int run_interactive_inner(const char *cwd, const char *first, cJSON *over
     if (session_pick(cwd, true, cont, resume, "", &d)) return EXIT_USAGE;
     bool resumed = d != NULL;
     if (d && (fork || session_foreign(d))) {        /* go on in a copy; the session picked stays as it was */
-        char *error = NULL;
+        AUTO_FREE char *error = NULL;
         int code = 0;
         char *copy = fork ? session_fork(d, -1, &error, &code) : session_adopt(d, &error, &code);
         if (copy && fork) fprintf(stderr, "Forked %s into %s.\n", path_base(d), path_base(copy));
         else if (copy) fprintf(stderr, "%s is another machine's: going on in this machine's copy, %s.\n", path_base(d),
                                path_base(copy));
         else fprintf(stderr, "Could not %s session %s: %s.\n", fork ? "fork" : "copy", path_base(d), error);
-        free(error);
         free(d);
         d = copy;
         if (!d) return code;
@@ -767,10 +739,9 @@ static int run_interactive_inner(const char *cwd, const char *first, cJSON *over
             return EXIT_ERROR;
         }
     } else {
-        strlist flags = {0};
+        AUTO(sl_free) strlist flags = {0};
         drop_fixed_overrides(overrides, &flags);
         for (size_t i = 0; i < flags.n; i++) fprintf(stderr, "Ignored for a resumed session: %s.\n", flags.v[i]);
-        sl_free(&flags);
     }
     Repl r;
     memset(&r, 0, sizeof r);
@@ -795,21 +766,19 @@ static int run_interactive_inner(const char *cwd, const char *first, cJSON *over
     if (resumed) follow_workdir(&r);
     banner(&r, resumed);
     if (first && *first) {
-        char *mark = render_user_mark(&r.r, false);
+        AUTO_FREE char *mark = render_user_mark(&r.r, false);
         fputs(mark, r.r.out);           /* apart from the text: say would drop its color */
         say(&r, "%s", first);
-        free(mark);
         handle(&r, first);
     }
     while (!r.quit) {
         render_pad(&r.r);
-        char *line = read_line(r.prompt, NULL);
+        AUTO_FREE char *line = read_line(r.prompt, NULL);
         if (!line) {
             fputc('\n', stdout);
             break;
         }
         handle(&r, line);
-        free(line);
     }
     rl_callback_handler_remove();
 #ifdef RL_READLINE_VERSION

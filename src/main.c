@@ -51,14 +51,12 @@ typedef struct {
 static void json_event(void *ctx, const char *kind, const cJSON *data) {
     JsonOut *j = ctx;
     if (!strcmp(kind, "text") || !strcmp(kind, "reasoning") || !strcmp(kind, "stream_end")) return;
-    cJSON *line = cJSON_CreateObject();
+    AUTO_JSON cJSON *line = cJSON_CreateObject();
     cJSON_AddStringToObject(line, "kind", kind);
     const cJSON *f;
     cJSON_ArrayForEach(f, data) cJSON_AddItemToObject(line, f->string, cJSON_Duplicate(f, true));
-    char *text = json_dump(line, 0);
+    AUTO_FREE char *text = json_dump(line, 0);
     if (fprintf(j->out, "%s\n", text) < 0 || fflush(j->out) != 0) j->failed = true;
-    free(text);
-    cJSON_Delete(line);
 }
 
 /* Run one message in a session without the interface: the task of a new session, or the next message of an earlier
@@ -68,11 +66,10 @@ static int run_headless(const char *dir, bool as_json, bool resumed, const char 
     *answer = NULL;
     Agent *a = agent_new(dir);
     a->log_to_stderr = false;
-    char *error = NULL;
+    AUTO_FREE char *error = NULL;
     int rc = agent_open(a, &error);
     if (rc != 0) {                  /* nothing ran, so there is no result to report */
         fprintf(stderr, "barec: %s\n", error);
-        free(error);
         agent_free(a);
         return rc;
     }
@@ -112,10 +109,9 @@ static int run_headless(const char *dir, bool as_json, bool resumed, const char 
         if (rc == EXIT_DONE) rc = EXIT_ERROR;
     }
     if (!as_json) {
-        char *line = status_text(a), *whole = fmt("%s \xc2\xb7 %s \xc2\xb7 session %s", line, out.status, dir);
+        AUTO_FREE char *line = status_text(a);
+        AUTO_FREE char *whole = fmt("%s \xc2\xb7 %s \xc2\xb7 session %s", line, out.status, dir);
         render_dim(&renderer, whole);
-        free(whole);
-        free(line);
         *answer = out.summary;
     } else {
         free(out.summary);
@@ -128,62 +124,47 @@ static int run_headless(const char *dir, bool as_json, bool resumed, const char 
    next message of an earlier session; `-` reads the task from standard input. */
 static int run_print(const char *given, const char *cwd, cJSON *overrides, bool as_json, bool cont,
                      const char *resume, bool fork, const DisplayConfig *display) {
-    char *bare = str_strip(given), *task = !strcmp(bare, "-") ? read_stdin(NULL) : xstrdup(given);
-    free(bare);
-    char *trimmed = str_strip(task);
-    free(task);
-    task = trimmed;
+    AUTO_FREE char *bare = str_strip(given);
+    AUTO_FREE char *whole = !strcmp(bare, "-") ? read_stdin(NULL) : NULL, *task = str_strip(whole ? whole : given);
     if (!*task) {
         fputs("No task: give it after -p, or use `-p -` and write it to standard input.\n", stderr);
-        free(task);
         return EXIT_USAGE;
     }
-    char *d;
-    if (session_pick(cwd, false, cont, resume, " (see `barec sessions --all`)", &d)) {
-        free(task);
-        return EXIT_USAGE;
-    }
+    AUTO_FREE char *d = NULL;
+    if (session_pick(cwd, false, cont, resume, " (see `barec sessions --all`)", &d)) return EXIT_USAGE;
     if (d && (fork || session_foreign(d))) {        /* another machine's session goes on in a copy of this one's */
-        char *error = NULL;
+        AUTO_FREE char *error = NULL;
         int code = 0;
         char *copy = fork ? session_fork(d, -1, &error, &code) : session_adopt(d, &error, &code);
         if (!copy) {                /* going on would quietly start a new session instead of the copy asked for */
             fprintf(stderr, "Could not %s session %s: %s.\n", fork ? "fork" : "copy", path_base(d), error);
-            free(error);
-            free(d);
-            free(task);
             return code;
         }
         free(d);
         d = copy;
     }
     int rc;
-    char *summary = NULL;
+    AUTO_FREE char *summary = NULL;
     if (d) {
-        strlist flags = {0};
+        AUTO(sl_free) strlist flags = {0};
         drop_fixed_overrides(overrides, &flags);
         if (flags.n) {
-            char *joined = sl_join(&flags, ", ");
+            AUTO_FREE char *joined = sl_join(&flags, ", ");
             fprintf(stderr, "Ignored for a resumed session: %s.\n", joined);
-            free(joined);
         }
-        sl_free(&flags);
         rc = run_headless(d, as_json, true, task, overrides, display, &summary);
     } else {
         bool trusted = trust_level(cwd) == 1;
         /* Nobody is asked here, so without this line the project's instructions would just quietly be missing. */
         if (!trusted && project_files_present(cwd)) fprintf(stderr, "%s\n", UNTRUSTED_HEADLESS);
-        char *error = NULL;
+        AUTO_FREE char *error = NULL;
         d = session_create(cwd, false, overrides, true, &error);
         if (!d) {
             fprintf(stderr, "barec: %s\n", error);
-            free(error);
-            free(task);
             return EXIT_ERROR;
         }
-        char *text = fmt("%s\n", task);           /* a task ends its line, as it was always sent */
+        AUTO_FREE char *text = fmt("%s\n", task);     /* a task ends its line, as it was always sent */
         rc = run_headless(d, as_json, false, text, NULL, display, &summary);
-        free(text);
     }
     /* the answer is what stdout is for: `x=$(barec -p ...)` must not take an error for one. A pipe or a file gets the
        model's bytes as they are; an error, or an answer shown on a terminal, is read by a person, so what the model
@@ -200,9 +181,6 @@ static int run_print(const char *given, const char *cwd, cJSON *overrides, bool 
             rc = EXIT_ERROR;
         }
     }
-    free(summary);
-    free(d);
-    free(task);
     return rc;
 }
 
@@ -240,30 +218,24 @@ int main(int argc, char **argv) {
     srand((unsigned)time(NULL) ^ ((unsigned)getpid() << 16));
     const char *task = NULL, *resume = NULL, *first = NULL;
     bool as_json = false, cont = false, fork = false;
-    cJSON *overrides = cJSON_CreateObject();
+    AUTO_JSON cJSON *overrides = cJSON_CreateObject();
     int i = 1;
     for (; i < argc; i++) {
         const char *arg = argv[i];
         int taken = take_flag(overrides, argc, argv, &i);
         if (taken < 0) {
-            cJSON_Delete(overrides);
             return usage_error("expected one argument after", arg);
         } else if (taken > 0) {
             continue;
         } else if (!strcmp(arg, "--version")) {
             puts("barec " BAREC_VERSION);
-            cJSON_Delete(overrides);
             return 0;
         } else if (!strcmp(arg, "-h") || !strcmp(arg, "--help")) {
             fputs(USAGE, stdout);
             command_usage(stdout);
-            cJSON_Delete(overrides);
             return 0;
         } else if (!strcmp(arg, "-p") || !strcmp(arg, "--print")) {
-            if (++i >= argc) {
-                cJSON_Delete(overrides);
-                return usage_error("argument -p/--print: expected one argument", NULL);
-            }
+            if (++i >= argc) return usage_error("argument -p/--print: expected one argument", NULL);
             task = argv[i];
         } else if (!strcmp(arg, "--json")) {
             as_json = true;
@@ -273,7 +245,6 @@ int main(int argc, char **argv) {
             fork = true;
         } else if (!strcmp(arg, "--resume")) {
             if (++i >= argc || argv[i][0] == '-') {
-                cJSON_Delete(overrides);
                 return usage_error("argument --resume: expected a session ID (-c continues the latest)", NULL);
             }
             resume = argv[i];
@@ -281,7 +252,6 @@ int main(int argc, char **argv) {
             i++;
             break;
         } else if (arg[0] == '-' && arg[1]) {
-            cJSON_Delete(overrides);
             return usage_error("unrecognized arguments:", arg);
         } else {
             break;
@@ -290,36 +260,22 @@ int main(int argc, char **argv) {
     /* a flag without the mode it modifies would otherwise be ignored without a word */
     const char *alone = as_json && !task ? "--json needs -p" : fork && !cont && !resume ? "--fork needs -c or --resume"
                         : NULL;
-    if (alone) {
-        cJSON_Delete(overrides);
-        return usage_error(alone, NULL);
-    }
-    char *error = NULL;
-    cJSON *settings = read_settings(&error);
+    if (alone) return usage_error(alone, NULL);
+    AUTO_FREE char *error = NULL;
+    AUTO_JSON cJSON *settings = read_settings(&error);
     if (!settings) {                    /* going on would mean the defaults, and writing over the file */
         fprintf(stderr, "%s\n", error);
-        free(error);
-        cJSON_Delete(overrides);
         return EXIT_ERROR;
     }
-    free(error);
-    error = NULL;
     if (vault_check(settings, &error) != 0) {
         fprintf(stderr, "%s\n", error);
-        free(error);
-        cJSON_Delete(settings);
-        cJSON_Delete(overrides);
         return EXIT_ERROR;
     }
     DisplayConfig display;
     if (display_config_load(&display, settings, &error) != 0) {
         fprintf(stderr, "%s\n", error ? error : "invalid display settings");
-        free(error);
-        cJSON_Delete(settings);
-        cJSON_Delete(overrides);
         return EXIT_ERROR;
     }
-    cJSON_Delete(settings);
     int rc;
     if (i < argc && is_command(argv[i])) {
         rc = run_command(argc - i, argv + i, overrides);
@@ -335,6 +291,5 @@ int main(int argc, char **argv) {
         else rc = run_interactive(cwd, first, overrides, cont, resume, fork, &display);
     }
     display_config_free(&display);
-    cJSON_Delete(overrides);
     return rc;
 }

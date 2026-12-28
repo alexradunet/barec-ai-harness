@@ -241,10 +241,9 @@ void render_close_line(Renderer *r) {
 
 void render_dim(Renderer *r, const char *text) {
     render_close_line(r);
-    char *clean = strip_controls(text);         /* a server's error, a title */
+    AUTO_FREE char *clean = strip_controls(text);       /* a server's error, a title */
     if (r->color) fputs("\033[2m", r->out);
     render_write(r, clean);
-    free(clean);
     if (r->color) fputs("\033[0m", r->out);
     fputc('\n', r->out);
     r->midline = false;
@@ -341,12 +340,10 @@ void strip_feed(ControlFilter *f, const char *text, size_t n, sb *out) {
 /* A whole text through the filter, for a line of its own: tabs become spaces, so that its width can be counted. */
 char *strip_controls(const char *s) {
     ControlFilter f = {0};
-    sb clean;
+    AUTO(sb_free) sb clean;
     sb_init(&clean);
     strip_feed(&f, s, strlen(s), &clean);
-    char *out = str_replace(clean.s, "\t", "    ");
-    sb_free(&clean);
-    return out;
+    return str_replace(clean.s, "\t", "    ");
 }
 
 /* ---- diffs: a display-only guess at bash output, as hax's diff_line_classify -------------------------------- */
@@ -392,7 +389,7 @@ static int columns(const Renderer *r);
 /* Draws the first n bytes of the held-back reply text. Each piece is a whole Markdown document, so it starts where
    no block of the one before can go on. */
 static void md_draw(Renderer *r, size_t n) {
-    char *text = xstrndup(r->md.s, n);
+    AUTO_FREE char *text = xstrndup(r->md.s, n);
     memmove(r->md.s, r->md.s + n, r->md.len - n + 1);
     r->md.len -= n;
     r->md_scan = r->md_scan > n ? r->md_scan - n : 0;
@@ -402,7 +399,7 @@ static void md_draw(Renderer *r, size_t n) {
                    .base = r->color ? pal(r)->reply : NULL, .mark = mark, .width = cols};
     int reserved = look.mark ? (int)utf8_len(look.mark) : 0;
     if (cols > reserved) look.width = cols - reserved;   /* the mark takes the first columns */
-    char *out = markdown_render(text, n, &look);
+    AUTO_FREE char *out = markdown_render(text, n, &look);
     if (*out) {
         r->md_drawing = true;       /* what begin_block closes is the line before, not the rest of this text */
         begin_block(r, BLOCK_TEXT);
@@ -414,8 +411,6 @@ static void md_draw(Renderer *r, size_t n) {
         r->newlines = 1;
         fflush(r->out);
     }
-    free(out);
-    free(text);
 }
 
 void render_markdown_flush(Renderer *r) {
@@ -538,11 +533,10 @@ static char *wrap_feed(Renderer *r, const char *text, int width) {
 
 /* The end of a block: the last word has no space after it to send it out. */
 static void raw_flush(Renderer *r) {
-    sb out;
+    AUTO(sb_free) sb out;
     sb_init(&out);
     held_out(r, raw_width(r, r->thinking), &out);
     stream_raw(r, out.s, r->thinking);
-    sb_free(&out);
 }
 
 /* What is left of a raw piece without its control sequences: also when stderr is a file or a pipe, as with a command's
@@ -553,18 +547,14 @@ static void stream_clean(Renderer *r, const char *piece, bool thinking) {
     r->fresh = false;
     if (!thinking) r->said = true;
     r->thinking = thinking;
-    char *text = wrap_feed(r, piece, raw_width(r, thinking));
-    if (!*text) {
-        free(text);
-        return;
-    }
+    AUTO_FREE char *text = wrap_feed(r, piece, raw_width(r, thinking));
+    if (!*text) return;
     size_t len = strlen(text), trailing = 0;
     while (trailing < len && text[len - 1 - trailing] == '\n') trailing++;
     r->newlines = trailing == len ? r->newlines + (int)trailing : (int)trailing;
     stream_raw(r, text, thinking);
     if (r->midline) r->newlines = 0;
     fflush(r->out);
-    free(text);
 }
 
 static void stream_piece(Renderer *r, const char *delta, bool thinking) {
@@ -579,11 +569,10 @@ static void stream_piece(Renderer *r, const char *delta, bool thinking) {
         return;
     }
     begin_block(r, thinking ? BLOCK_THINK : BLOCK_TEXT);
-    sb clean;
+    AUTO(sb_free) sb clean;
     sb_init(&clean);
     strip_feed(&r->filter, delta, strlen(delta), &clean);
     stream_clean(r, clean.s, thinking);
-    sb_free(&clean);
 }
 
 /* ---- a command's output -------------------------------------------------------------------------------------- */
@@ -599,7 +588,7 @@ static int columns(const Renderer *r) {
 }
 
 static void show_row(Renderer *r, const Row *row, size_t at, size_t n, size_t width) {
-    char *cut = utf8_clip(row->text, width);
+    AUTO_FREE char *cut = utf8_clip(row->text, width);
     const Palette *p = pal(r);
     const char *style = row->kind == LINE_ADD    ? p->add
                         : row->kind == LINE_DEL  ? p->del
@@ -614,7 +603,6 @@ static void show_row(Renderer *r, const Row *row, size_t at, size_t n, size_t wi
         const char *rail = n == 1 ? RAIL_ONE : at == 0 ? RAIL_FIRST : at + 1 == n ? RAIL_LAST : RAIL_MID;
         fprintf(r->out, "\033[2;%sm%s\033[0;%sm%s\033[0m\n", p->tool, rail, style, cut);
     }
-    free(cut);
 }
 
 static void show_result(Renderer *r, const char *result) {
@@ -622,7 +610,7 @@ static void show_result(Renderer *r, const char *result) {
     /* the model's copy starts with "$ command": the person has just seen that line */
     const char *body = result;
     if (starts_with(body, "$ ")) body += strcspn(body, "\n") + (body[strcspn(body, "\n")] == '\n');
-    char *clean = strip_controls(body);
+    AUTO_FREE char *clean = strip_controls(body);
     int n = 0;
     for (const char *p = clean; *p; p += strcspn(p, "\n") + (p[strcspn(p, "\n")] == '\n')) n++;
     char **lines = xreallocarray(NULL, (size_t)n + 1, sizeof *lines);
@@ -644,7 +632,7 @@ static void show_result(Renderer *r, const char *result) {
     else if (!diff && n > FULL_HEAD + FULL_TAIL) head = FULL_HEAD, skip = n - FULL_HEAD - FULL_TAIL;
     Row *rows = xreallocarray(NULL, (size_t)n + 2, sizeof *rows);
     size_t k = 0;
-    char *note = NULL;
+    AUTO_FREE char *note = NULL;
     for (int i = 0; i < head; i++) rows[k++] = (Row){lines[i], kinds[i]};
     if (skip && r->tools == TOOLS_BRIEF) note = fmt("\xe2\x80\xa6 %d line%s of output", skip, skip == 1 ? "" : "s");
     else if (skip && head) note = fmt("\xe2\x80\xa6 %d more line%s \xe2\x80\xa6", skip, skip == 1 ? "" : "s");
@@ -658,11 +646,9 @@ static void show_result(Renderer *r, const char *result) {
     for (size_t i = 0; i < k; i++) show_row(r, &rows[i], i, k, width);
     if (k) render_shown(r);
     fflush(r->out);
-    free(note);
     free(rows);
     free(kinds);
     free(lines);
-    free(clean);
 }
 
 void render_event(void *ctx, const char *kind, const cJSON *data) {
@@ -672,11 +658,12 @@ void render_event(void *ctx, const char *kind, const cJSON *data) {
     } else if (!strcmp(kind, "tool_start")) {
         begin_block(r, BLOCK_TOOL);
         const char *name = jstr(data, "name"), *command = jstr(jobj(data, "args"), "command");
-        char *raw = command ? xstrdup(command) : json_dump(jobj(data, "args"), 0), *text = strip_controls(raw);
+        AUTO_FREE char *raw = command ? xstrdup(command) : json_dump(jobj(data, "args"), 0);
+        AUTO_FREE char *text = strip_controls(raw);
         size_t first = strcspn(text, "\n");
         bool more = text[first] != 0;
         text[first] = 0;
-        char *cut = utf8_clip(text, 200);
+        AUTO_FREE char *cut = utf8_clip(text, 200);
         if (r->color && r->interactive)
             fprintf(r->out, "\033[1;%sm[%s]\033[0m %s%s\n", pal(r)->tool,
                     name && !strcmp(name, "bash") ? "bash" : "tool", cut, more ? " \xe2\x80\xa6" : "");
@@ -685,27 +672,22 @@ void render_event(void *ctx, const char *kind, const cJSON *data) {
         else fprintf(r->out, "$ %s%s\n", cut, more ? " \xe2\x80\xa6" : "");
         render_shown(r);
         fflush(r->out);
-        free(cut);
-        free(text);
-        free(raw);
         if (!cJSON_IsNull(jobj(data, "output")) && jobj(data, "output")) render_busy(r, "running\xe2\x80\xa6");
     } else if (!strcmp(kind, "tool_result")) {
         show_result(r, jstr(data, "result") ? jstr(data, "result") : "");
         r->block = BLOCK_TOOL_DONE;
         render_busy(r, "working\xe2\x80\xa6");      /* the model is called again with what the command said */
     } else if (!strcmp(kind, "transcript_edit")) {
-        char *note = edit_note(data), *line = fmt("context edited: %s", note);
+        AUTO_FREE char *note = edit_note(data), *line = fmt("context edited: %s", note);
         begin_block(r, BLOCK_NOTE);
         render_dim(r, line);
-        free(line);
-        free(note);
         render_busy(r, "working\xe2\x80\xa6");
     } else if (!strcmp(kind, "retry")) {
-        char *line = fmt("%s; retrying in %.1fs", jstr(data, "reason") ? jstr(data, "reason") : "the call failed",
-                         jnum(data, "wait_s", 0));
+        AUTO_FREE char *line = fmt("%s; retrying in %.1fs",
+                                   jstr(data, "reason") ? jstr(data, "reason") : "the call failed",
+                                   jnum(data, "wait_s", 0));
         begin_block(r, BLOCK_NOTE);
         render_dim(r, line);
-        free(line);
         render_busy(r, "working\xe2\x80\xa6");
     }
 }
@@ -714,18 +696,12 @@ void render_event(void *ctx, const char *kind, const cJSON *data) {
 char *status_text(Agent *a) {
     double in = (double)meta_int(a, "input_tokens"), last = (double)meta_int(a, "last_context_tokens");
     double window = jnum(a->cfg, "context_window", 0);
-    char *cached = in > 0 ? fmt(" (%.0f%% cached)", 100 * (double)meta_int(a, "cached_tokens") / in) : xstrdup("");
-    char *k_last = kfmt(last), *k_win = kfmt(window), *k_in = kfmt(in);
-    char *k_out = kfmt((double)meta_int(a, "output_tokens"));
-    char *used = window > 0 ? fmt("%s/%s (%.0f%%)", k_last, k_win, 100 * last / window) : xstrdup(k_last);
+    AUTO_FREE char *cached = in > 0 ? fmt(" (%.0f%% cached)", 100 * (double)meta_int(a, "cached_tokens") / in)
+                                  : xstrdup("");
+    AUTO_FREE char *k_last = kfmt(last), *k_win = kfmt(window), *k_in = kfmt(in);
+    AUTO_FREE char *k_out = kfmt((double)meta_int(a, "output_tokens"));
+    AUTO_FREE char *used = window > 0 ? fmt("%s/%s (%.0f%%)", k_last, k_win, 100 * last / window) : xstrdup(k_last);
     const char *model = jstr(a->cfg, "model") ? jstr(a->cfg, "model") : "";
     if (model[0] == '/') model = path_base(model);      /* a server may name its model by its file */
-    char *out = fmt("%s \xc2\xb7 context %s \xc2\xb7 session in %s%s out %s", model, used, k_in, cached, k_out);
-    free(cached);
-    free(k_last);
-    free(k_win);
-    free(k_in);
-    free(k_out);
-    free(used);
-    return out;
+    return fmt("%s \xc2\xb7 context %s \xc2\xb7 session in %s%s out %s", model, used, k_in, cached, k_out);
 }

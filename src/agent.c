@@ -113,9 +113,8 @@ void agent_log(Agent *a, const char *format, ...) {
     struct tm tm = {0};
     localtime_r(&t, &tm);
     strftime(stamp, sizeof stamp, "%H:%M:%S", &tm);
-    char *line = fmt("%s %s\n", stamp, msg);
+    AUTO_FREE char *line = fmt("%s %s\n", stamp, msg);
     if (a->log_to_stderr) fputs(line, stderr);
-    free(line);
 }
 
 static cJSON *one(const char *key, const char *value) {
@@ -125,14 +124,12 @@ static cJSON *one(const char *key, const char *value) {
 }
 
 void agent_load_config(Agent *a) {
-    char *path = path_join(a->h, "config.json"), *raw = read_file(path, NULL);
-    free(path);
+    AUTO_FREE char *path = path_join(a->h, "config.json"), *raw = read_file(path, NULL);
     if (!raw) return;
-    cJSON *data = cJSON_ParseWithOpts(raw, NULL, true);
-    char *why = NULL;
+    AUTO_JSON cJSON *data = cJSON_ParseWithOpts(raw, NULL, true);
+    AUTO_FREE char *why = NULL;
     if (!data) why = json_error(raw);
     else if (!cJSON_IsObject(data)) why = xstrdup("config.json must be a JSON object");
-    free(raw);
     if (why || !data) {
         /* valid JSON with a wrong value is not a syntax error, and the note must not send the model looking for one */
         sl_take(&a->notes, fmt(data ? "[harness] config.json could not be used (%s); the previous settings stay in "
@@ -140,31 +137,25 @@ void agent_load_config(Agent *a) {
                                     : "[harness] config.json is not valid JSON (%s); the previous settings stay in "
                                       "effect.",
                                why ? why : "invalid JSON"));
-        free(why);
-        cJSON_Delete(data);
         return;
     }
     cJSON *merged = default_config();
     const cJSON *field;
     cJSON_ArrayForEach(field, data) jset(merged, field->string, cJSON_Duplicate(field, true));
     if (!jget_truthy(data, "api_key_env")) jset(merged, "api_key_env", cJSON_CreateNull());
-    cJSON_Delete(data);
     cJSON_Delete(a->cfg);
     a->cfg = merged;
 }
 
 static void load_prompt(Agent *a) {
     /* Not kept in the session: the prompt is the binary's, plus a note when a person is there. */
-    char *raw = fmt("%s%s", PROMPT_MD, jget_truthy(a->meta, "interactive") ? INTERACTIVE_NOTE : "");
+    AUTO_FREE char *raw = fmt("%s%s", PROMPT_MD, jget_truthy(a->meta, "interactive") ? INTERACTIVE_NOTE : "");
     /* The prompt names the transcript by its real path, wherever this session lives. */
-    char *transcript = path_join(a->h, "transcript.json");
-    char *named = str_replace(raw, "{transcript_path}", transcript);
+    AUTO_FREE char *transcript = path_join(a->h, "transcript.json");
+    AUTO_FREE char *named = str_replace(raw, "{transcript_path}", transcript);
     char *whole = str_replace(named, "{image_part}", "an image_url part");
     free(a->prompt);
     a->prompt = whole;
-    free(named);
-    free(transcript);
-    free(raw);
 }
 
 void agent_append_note(Agent *a, const char *text) {
@@ -173,9 +164,8 @@ void agent_append_note(Agent *a, const char *text) {
 
 static void flush_notes(Agent *a) {
     if (!a->notes.n) return;
-    char *text = sl_join(&a->notes, "\n");
+    AUTO_FREE char *text = sl_join(&a->notes, "\n");
     agent_append_note(a, text);
-    free(text);
     sl_free(&a->notes);
 }
 
@@ -206,47 +196,41 @@ static cJSON *state_now(Agent *a) {
 }
 
 int agent_save_meta(Agent *a) {
-    cJSON *st = state_now(a);
+    AUTO_JSON cJSON *st = state_now(a);
     char *error = NULL;
-    int rc = state_save(a->h, st, &error) == 0 ? 0 : io_failed(a, error);
-    cJSON_Delete(st);
-    return rc;
+    return state_save(a->h, st, &error) == 0 ? 0 : io_failed(a, error);
 }
 
 /* The conversation as transcript.json holds it. */
 static char *transcript_text(const Agent *a) {
-    cJSON *wrap = cJSON_CreateObject();
+    AUTO_JSON cJSON *wrap = cJSON_CreateObject();
     cJSON_AddItemReferenceToObject(wrap, "items", a->items);
-    char *text = json_dump(wrap, JF_INDENT), *raw = fmt("%s\n", text);
-    cJSON_Delete(wrap);
-    free(text);
-    return raw;
+    AUTO_FREE char *text = json_dump(wrap, JF_INDENT);
+    return fmt("%s\n", text);
 }
 
 /* Keeps raw as the transcript to go back to when the server refuses an edit; -1 with *error. */
 static int save_last_good(const Agent *a, const char *raw, size_t len, char **error) {
-    char *last = path_join(a->h, LAST_GOOD), *logs = path_dir(last);
+    AUTO_FREE char *last = path_join(a->h, LAST_GOOD), *logs = path_dir(last);
     int rc = mkdir_p(logs, 0777) == 0 && write_file_atomic(last, raw, len) == 0 ? 0 : -1;
     if (rc != 0) *error = fmt("could not save %s: %s", last, strerror(errno));
-    free(logs);
-    free(last);
     return rc;
 }
 
 int agent_save_transcript(Agent *a, bool good) {
-    char *raw = transcript_text(a), *path = path_join(a->h, "transcript.json");
+    AUTO_FREE char *raw = transcript_text(a), *path = path_join(a->h, "transcript.json");
     char sha[65], *error = NULL;
     size_t len = strlen(raw);
     sha256_hex(raw, len, sha);
     /* An edited transcript becomes "last good" only once the API has accepted it; a crashed turn never does. */
     bool keep = good && !a->edited_pending;
-    cJSON *st = state_now(a), *pending = cJSON_AddObjectToObject(st, "pending");
+    AUTO_JSON cJSON *st = state_now(a);
+    cJSON *pending = cJSON_AddObjectToObject(st, "pending");
     cJSON_AddStringToObject(pending, "old", a->sha);
     cJSON_AddStringToObject(pending, "new", sha);
     cJSON_AddNumberToObject(pending, "items", cJSON_GetArraySize(a->items));
     cJSON_AddBoolToObject(pending, "last_good", keep);
     int rc = state_save(a->h, st, &error) == 0 ? 0 : io_failed(a, error);
-    cJSON_Delete(st);
     if (rc == 0 && write_file_atomic(path, raw, len) != 0) {
         /* The recorded sha stays that of the file on disk: otherwise the old file would look like a person's edit and
            replace this turn in memory. */
@@ -260,8 +244,6 @@ int agent_save_transcript(Agent *a, bool good) {
         if (keep && save_last_good(a, raw, len, &error) != 0) rc = io_failed(a, error);
         if (rc == 0) rc = agent_save_meta(a);
     }
-    free(path);
-    free(raw);
     return rc;
 }
 
@@ -292,9 +274,9 @@ static void adopt(Agent *a, cJSON *items, int before, const char *when, size_t b
     a->edited_pending = true;
     jset_num(a->meta, EDITED_ITEMS, after);
     meta_add(a, "transcript_edits", 1);
-    char *kept = tail ? fmt("; the %d items of the current turn were appended after them", tail) : xstrdup("");
+    AUTO_FREE char *kept = tail ? fmt("; the %d items of the current turn were appended after them", tail)
+                                : xstrdup("");
     sl_take(&a->notes, fmt("[harness] loaded your edited transcript.json (%d -> %d items%s).", before, after, kept));
-    free(kept);
     cJSON *f = cJSON_CreateObject();
     cJSON_AddStringToObject(f, "when", when);
     cJSON_AddNumberToObject(f, "items_before", before);
@@ -308,34 +290,30 @@ static void adopt(Agent *a, cJSON *items, int before, const char *when, size_t b
 
 /* Adopt transcript.json if it is no longer what this session last wrote. */
 void agent_load_transcript_if_edited(Agent *a, const char *when) {
-    char *path = path_join(a->h, "transcript.json");
+    AUTO_FREE char *path = path_join(a->h, "transcript.json");
     size_t len = 0;
-    char *raw = read_file(path, &len), sha[65], *why = NULL;
-    free(path);
+    AUTO_FREE char *raw = read_file(path, &len), *why = NULL;
+    char sha[65];
     if (!raw) return;
     sha256_hex(raw, len, sha);
-    if (!strcmp(sha, a->sha)) {
-        free(raw);
-        return;
-    }
+    if (!strcmp(sha, a->sha)) return;
     cJSON *items = transcript_parse(raw, len, &why);
     memcpy(a->sha, sha, sizeof sha);
     if (why) {
         sl_take(&a->notes, fmt("[harness] transcript.json was edited but could not be loaded (%s); the previous "
                                "transcript is used.", why));
-        free(why);
     } else {
         adopt(a, items, a->saved_len, when, len);
     }
-    free(raw);
 }
 
 /* A save that was cut short: the transcript's hash says whether it was replaced. Anything else is a change nobody can
    attribute, and the session is not opened on a guess. */
 static int reconcile(Agent *a, cJSON *pending, cJSON **tail, char **error) {
-    char *path = path_join(a->h, "transcript.json"), sha[65] = "";
+    AUTO_FREE char *path = path_join(a->h, "transcript.json");
+    char sha[65] = "";
     size_t len = 0;
-    char *raw = read_file(path, &len);
+    AUTO_FREE char *raw = read_file(path, &len);
     if (raw) sha256_hex(raw, len, sha);
     const char *old = jstr(pending, "old") ? jstr(pending, "old") : "", *new = jstr(pending, "new");
     int rc = 0;
@@ -351,8 +329,6 @@ static int reconcile(Agent *a, cJSON *pending, cJSON **tail, char **error) {
                      "\"pending\" from %s/%s to open it", path_base(a->h), path, LAST_GOOD, a->h, STATE_FILE);
         rc = -1;
     }
-    free(raw);
-    free(path);
     return rc;
 }
 
@@ -363,10 +339,10 @@ static int load_transcript(Agent *a, cJSON *tail, char **error) {
     cJSON_Delete(a->items);
     a->items = tail ? tail : cJSON_CreateArray();
     a->saved_len = 0;
-    char *path = path_join(a->h, "transcript.json"), *why = NULL;
+    AUTO_FREE char *path = path_join(a->h, "transcript.json"), *why = NULL;
     size_t len = 0;
     errno = 0;
-    char *raw = read_file(path, &len);
+    AUTO_FREE char *raw = read_file(path, &len);
     int rc = 0;
     if (!raw && errno == ENOENT && !*a->sha) {
         /* a session that has not had its first message yet */
@@ -391,9 +367,6 @@ static int load_transcript(Agent *a, cJSON *tail, char **error) {
             memcpy(a->sha, sha, sizeof sha);
         }
     }
-    free(why);
-    free(raw);
-    free(path);
     return rc;
 }
 
@@ -425,7 +398,7 @@ int agent_open(Agent *a, char **error) {
         agent_close(a);
         return EXIT_ERROR;
     }
-    cJSON *pending = cJSON_DetachItemFromObjectCaseSensitive(state, "pending");
+    AUTO_JSON cJSON *pending = cJSON_DetachItemFromObjectCaseSensitive(state, "pending");
     cJSON *tail = cJSON_DetachItemFromObjectCaseSensitive(state, "tail");
     const cJSON *field;
     cJSON_ArrayForEach(field, state) jset(a->meta, field->string, cJSON_Duplicate(field, true));
@@ -436,7 +409,6 @@ int agent_open(Agent *a, char **error) {
     }
     bool settle = pending != NULL;
     rc = settle ? reconcile(a, pending, &tail, error) : 0;
-    cJSON_Delete(pending);
     a->edited_pending = jget_truthy(a->meta, "transcript_edit_pending");
     snprintf(a->sha, sizeof a->sha, "%s", jstr(a->meta, "transcript_sha") ? jstr(a->meta, "transcript_sha") : "");
     agent_load_config(a);
@@ -482,9 +454,8 @@ static void model_error_free(ModelError *e) {
 }
 
 static char *model_error_text(const ModelError *e) {
-    char *cut = utf8_clip(e->body, 2000), *out = e->status ? fmt("HTTP %d: %s", e->status, cut) : xstrdup(cut);
-    free(cut);
-    return out;
+    AUTO_FREE char *cut = utf8_clip(e->body, 2000);
+    return e->status ? fmt("HTTP %d: %s", e->status, cut) : xstrdup(cut);
 }
 
 static bool overflow(const ModelError *e) {
@@ -499,22 +470,20 @@ static bool image_input_error(const char *body) {
 
 static bool rejects_transcript_edit(const ModelError *e) {
     if (e->status == 400) return true;
-    char *message = error_detail(e->body);
+    AUTO_FREE char *message = error_detail(e->body);
     bool out = false;
     if (e->status == 422) {
         /* Only content-schema diagnostics identify the edited history, not tool definitions or model settings. */
         out = re_search("(^|[^a-z0-9_])(messages|input)(\\[[0-9]+\\]|\\.[0-9]+)(\\.content)?([[:space:]]|:|$)", message)
               && re_search("(missing field|invalid type|unknown variant|unknown field)", message);
     }
-    free(message);
     return out;
 }
 
 static bool local_host(const Agent *a) {
-    char *host = url_host(jstr(a->cfg, "api_base"));
+    AUTO_FREE char *host = url_host(jstr(a->cfg, "api_base"));
     bool local = !strcmp(host, "localhost") || !strcmp(host, "::1") || !strcmp(host, "0.0.0.0")
                  || starts_with(host, "127.");
-    free(host);
     return local;
 }
 
@@ -593,14 +562,12 @@ static char *shown_url(const char *url) {
 
 /* A server on this machine that refuses the connection is not running; waiting does not start it. */
 static void nothing_listening(Agent *a, ModelError *e) {
-    char *url = shown_url(jstr(a->cfg, "api_base")), *netloc = url_netloc(url);
-    char *text = fmt("nothing is listening at %s (the connection was refused). That address is on this machine: "
-                     "start the server there, or point api_base at the right port", netloc);
+    AUTO_FREE char *url = shown_url(jstr(a->cfg, "api_base")), *netloc = url_netloc(url);
+    AUTO_FREE char *text = fmt("nothing is listening at %s (the connection was refused). "
+                               "That address is on this machine: start the server there, or point api_base at the "
+                               "right port", netloc);
     model_error_free(e);
     model_error(e, 0, text);
-    free(text);
-    free(netloc);
-    free(url);
 }
 
 /* 0 with *reply; 1 with *err; -1 when the person stopped the turn. */
@@ -612,25 +579,22 @@ static int call_model(Agent *a, Reply *reply, ModelError *err) {
     }
     int limit = max_retries(a);
     double waited = 0;
-    CallResult r = {0};
+    AUTO(call_result_free) CallResult r = {0};
     for (int attempt = 0;; attempt++) {
         if (g_cancel) break;
-        char *bad_key = NULL, *token = config_api_key(a->cfg, &bad_key);
+        AUTO_FREE char *bad_key = NULL, *token = config_api_key(a->cfg, &bad_key);
         jset_str(a->meta, "auth", token ? "api_key" : "none");
         if (bad_key) {
             model_error_free(err);
             model_error(err, 0, bad_key);
-            free(bad_key);
             return 1;
         }
         call_result_free(&r);
         send_once(a, token, &r);
-        free(token);
         if (r.kind == CALL_CANCELLED || g_cancel) break;
         if (r.kind == CALL_OK) {
             *reply = r.reply;
             memset(&r.reply, 0, sizeof r.reply);
-            call_result_free(&r);
             model_error_free(err);                  /* an earlier attempt's failure */
             return 0;
         }
@@ -639,15 +603,13 @@ static int call_model(Agent *a, Reply *reply, ModelError *err) {
         if (attempt >= limit || !retryable(a, &r, err)) {
             if (r.kind == CALL_NETWORK && r.net == NET_REFUSED && local_host(a)) nothing_listening(a, err);
             err->retried_s = waited;
-            char *text = model_error_text(err);
+            AUTO_FREE char *text = model_error_text(err);
             agent_log(a, "model call failed: %s", text);
-            free(text);
-            call_result_free(&r);
             return 1;
         }
         double wait = retry_delay(attempt, r.retry_after);
-        char *reason = retry_reason(&r), *detail = err->status ? error_detail(err->body) : xstrdup("");
-        char *cut = utf8_clip(detail, 2000);
+        AUTO_FREE char *reason = retry_reason(&r), *detail = err->status ? error_detail(err->body) : xstrdup("");
+        AUTO_FREE char *cut = utf8_clip(detail, 2000);
         agent_log(a, "model call failed (%s); retrying in %.1fs (retry %d of %d)", reason, wait, attempt + 1, limit);
         cJSON *d = one("reason", reason);
         cJSON_AddItemToObject(d, "status", num_or_null(err->status > 0, err->status));
@@ -656,9 +618,6 @@ static int call_model(Agent *a, Reply *reply, ModelError *err) {
         cJSON_AddNumberToObject(d, "max_retries", limit);
         cJSON_AddStringToObject(d, "detail", cut);
         agent_observe(a, "retry", d);
-        free(reason);
-        free(detail);
-        free(cut);
         if (!cancellable_sleep(wait)) break;
         waited += wait;
         if (r.status == 429 || r.status >= 500) {
@@ -666,26 +625,25 @@ static int call_model(Agent *a, Reply *reply, ModelError *err) {
             meta_add(a, "throttle_wait_s", wait);
         }
     }
-    call_result_free(&r);
     return -1;
 }
 
 /* A failed model call in words the person can act on: who answered, what it means, the service's own message, and
    what to do. */
 static char *failure_text(Agent *a, const ModelError *e) {
-    char *host = url_host(jstr(a->cfg, "api_base"));
+    AUTO_FREE char *host = url_host(jstr(a->cfg, "api_base"));
     if (!*host) {
         free(host);
         host = xstrdup("the service");
     }
-    char *raw = e->status ? error_detail(e->body) : xstrdup(e->body);
+    AUTO_FREE char *raw = e->status ? error_detail(e->body) : xstrdup(e->body);
     size_t n = strlen(raw);
     bool ended = n && strchr(".!?", raw[n - 1]);
     const char *space = strrchr(raw, ' ');
     bool link = starts_with(space ? space + 1 : raw, "http://") || starts_with(space ? space + 1 : raw, "https://");
     /* a sentence ends with a full stop, unless it ends with a link, which the stop would break when clicked */
-    char *detail = ended || link ? xstrdup(raw) : fmt("%s.", raw);
-    char *retried = e->retried_s >= 0.5 ? fmt(", still after retrying for %.0fs", e->retried_s) : xstrdup("");
+    AUTO_FREE char *detail = ended || link ? xstrdup(raw) : fmt("%s.", raw);
+    AUTO_FREE char *retried = e->retried_s >= 0.5 ? fmt(", still after retrying for %.0fs", e->retried_s) : xstrdup("");
     const char *env = jstr(a->cfg, "api_key_env");
     const char *model = jstr(a->cfg, "model") ? jstr(a->cfg, "model") : "unset";
     int s = e->status;
@@ -705,10 +663,6 @@ static char *failure_text(Agent *a, const ModelError *e) {
     else if (s >= 500) out = fmt("%s is failing (HTTP %d)%s: %s", host, s, retried, detail);
     else if (s == 200) out = fmt("%s sent a reply that could not be read%s: %s", host, retried, detail);
     else out = fmt("%s answered HTTP %d: %s", host, s, detail);
-    free(host);
-    free(raw);
-    free(detail);
-    free(retried);
     return out;
 }
 
@@ -752,18 +706,15 @@ static void account(Agent *a, const Reply *reply) {
 /* ---- loop ------------------------------------------------------------------------------------------------------ */
 char *agent_status_line(Agent *a) {
     const cJSON *m = a->meta;
-    char *w = jget_truthy(a->cfg, "context_window") ? group_digits((long long)jnum(a->cfg, "context_window", 0)) : NULL;
-    char *window = w ? fmt(" / %s", w) : xstrdup("");
-    char *used = group_digits(meta_int(a, "last_context_tokens")), *in = group_digits(meta_int(a, "input_tokens"));
-    char *cached = group_digits(meta_int(a, "cached_tokens")), *out = group_digits(meta_int(a, "output_tokens"));
+    AUTO_FREE char *w = jget_truthy(a->cfg, "context_window")
+                        ? group_digits((long long)jnum(a->cfg, "context_window", 0)) : NULL;
+    AUTO_FREE char *window = w ? fmt(" / %s", w) : xstrdup("");
+    AUTO_FREE char *used = group_digits(meta_int(a, "last_context_tokens"));
+    AUTO_FREE char *in = group_digits(meta_int(a, "input_tokens"));
+    AUTO_FREE char *cached = group_digits(meta_int(a, "cached_tokens"));
+    AUTO_FREE char *out = group_digits(meta_int(a, "output_tokens"));
     char *line = fmt("[harness] turn %lld | context %s%s tokens | total in %s (cached %s) out %s | %.1f min elapsed",
                      meta_int(a, "turn"), used, window, in, cached, out, (now_s() - jnum(m, "t0", now_s())) / 60);
-    free(w);
-    free(window);
-    free(used);
-    free(in);
-    free(cached);
-    free(out);
     return line;
 }
 
@@ -777,12 +728,11 @@ static int finish(Agent *a, const char *status, const char *summary) {
 
 /* The person stopped the turn. Close tool calls left without a result so the transcript stays valid. */
 static int interrupted(Agent *a) {
-    cJSON *open = chat_open_calls(a->items);
+    AUTO_JSON cJSON *open = chat_open_calls(a->items);
     const cJSON *id;
     cJSON_ArrayForEach(id, open)
         cJSON_AddItemToArray(a->items, chat_tool_result(cJSON_IsString(id) ? id->valuestring : NULL,
                                                         "[interrupted by the user before this finished]"));
-    cJSON_Delete(open);
     sl_add(&a->notes, "[harness] the user interrupted your previous turn.");
     g_cancel = 0;
     return agent_save_transcript(a, true);
@@ -793,23 +743,19 @@ static char *invalid_arguments(Agent *a, const char *name, const cJSON *args, lo
     if (!cJSON_IsObject(args)) return fmt("%s: arguments must be a JSON object; nothing was run", name);
     if (strcmp(name, "bash")) return NULL;
     if (!cJSON_IsString(jobj(args, "command"))) {
-        char *text = json_dump(args, JF_ASCII), *cut = utf8_clip(text, 500);
-        char *out = fmt("%s: missing or invalid argument(s) command; nothing was run. Received: %s", name, cut);
-        free(text);
-        free(cut);
-        return out;
+        AUTO_FREE char *text = json_dump(args, JF_ASCII), *cut = utf8_clip(text, 500);
+        return fmt("%s: missing or invalid argument(s) command; nothing was run. Received: %s", name, cut);
     }
     return bash_timeout(a->cfg, args, timeout);
 }
 
 static char *context_full(Agent *a) {
-    char *w = jget_truthy(a->cfg, "context_window") ? group_digits((long long)jnum(a->cfg, "context_window", 0)) : NULL;
-    char *window = w ? fmt(" of %s", w) : xstrdup(""), *last = group_digits(meta_int(a, "last_context_tokens"));
+    AUTO_FREE char *w = jget_truthy(a->cfg, "context_window")
+                        ? group_digits((long long)jnum(a->cfg, "context_window", 0)) : NULL;
+    AUTO_FREE char *window = w ? fmt(" of %s", w) : xstrdup("");
+    AUTO_FREE char *last = group_digits(meta_int(a, "last_context_tokens"));
     char *out = fmt("the context no longer fits the model's window%s tokens (last request: %s tokens before this turn)",
                     window, last);
-    free(w);
-    free(window);
-    free(last);
     return out;
 }
 
@@ -837,10 +783,8 @@ int exit_status_of(const char *status) {
 
 /* what is one finished sentence, so every format here is a literal the compiler checks. */
 static void add_note(Agent *a, const char *what, const char *body, size_t limit) {
-    char *cut = utf8_clip(body, limit), *note = fmt("[harness] %s Error: %s", what, cut);
+    AUTO_FREE char *cut = utf8_clip(body, limit), *note = fmt("[harness] %s Error: %s", what, cut);
     agent_append_note(a, note);
-    free(note);
-    free(cut);
 }
 
 /* The server refused the edited transcript: the last accepted one (restored, taken) replaces the edited items, and
@@ -852,19 +796,17 @@ static void take_back_edit(Agent *a, cJSON *restored, const ModelError *e) {
     cJSON_Delete(a->items);
     a->items = restored;
     a->edited_pending = false;
-    char *cut = utf8_clip(e->body, 1500);
-    char *note = fmt("[harness] the API rejected your edited transcript (HTTP %d); the last accepted "
-                     "transcript was restored. Error: %s", e->status, cut);
+    AUTO_FREE char *cut = utf8_clip(e->body, 1500);
+    AUTO_FREE char *note = fmt("[harness] the API rejected your edited transcript (HTTP %d); the last accepted "
+                               "transcript was restored. Error: %s", e->status, cut);
     agent_append_note(a, note);
-    free(note);
-    free(cut);
 }
 
 /* The server accepted the edited transcript as it was sent, so a later edit it refuses goes back to this one. */
 static int accept_edit(Agent *a) {
-    char *raw = transcript_text(a), *error = NULL;
+    AUTO_FREE char *raw = transcript_text(a);
+    char *error = NULL;
     int rc = save_last_good(a, raw, strlen(raw), &error) == 0 ? 0 : io_failed(a, error);
-    free(raw);
     a->edited_pending = false;
     return rc;
 }
@@ -884,10 +826,9 @@ static const char *after_failure(Agent *a, const ModelError *e, char **summary) 
     } else if (a->edited_pending && rejects_transcript_edit(e) && is_file(last_good)
                && !(restored = transcript_load(last_good))) {
         /* saying it was restored when it was not would leave the model working from a false premise */
-        char *why = failure_text(a, e);
+        AUTO_FREE char *why = failure_text(a, e);
         status = done(summary, "error", fmt("%s The last transcript the server accepted (%s) could not be read, so "
                                             "nothing was restored.", why, last_good));
-        free(why);
     } else if (restored) {
         take_back_edit(a, restored, e);
     } else if (e->status == 400 && re_search(UNPAIRED, e->body) && (repaired = repair_tool_pairs(a))) {
@@ -901,11 +842,11 @@ static const char *after_failure(Agent *a, const ModelError *e, char **summary) 
                && chat_strip_images(a->items)) {
         /* A rejected image part poisons every later request: drop the attachments and keep going. */
         if (e->status == 400 || e->status == 422) {
-            char *what = fmt("the API rejected an attached image (HTTP %d), so every image attached so far was "
-                             "removed from your transcript. Inspect such files with bash before viewing them.",
-                             e->status);
+            AUTO_FREE char *what = fmt("the API rejected an attached image (HTTP %d), so every image attached so far "
+                                       "was removed from your transcript. Inspect such files with bash "
+                                       "before viewing them.",
+                                       e->status);
             add_note(a, what, e->body, 1000);
-            free(what);
         }
     } else if (e->status == 400 && re_search("reasoning|encrypted|thinking|signature|thought", e->body)
                && chat_strip_reasoning(a->items)) {
@@ -935,9 +876,8 @@ static int run_calls(Agent *a, const cJSON *calls, bool *ran) {
         char *result = NULL;
         long timeout = 0;
         if (!args) {
-            char *why = json_error(raw);
+            AUTO_FREE char *why = json_error(raw);
             result = fmt("%s: arguments are not valid JSON (%s)", name, why ? why : "invalid JSON");
-            free(why);
             args = cJSON_CreateObject();
         } else {
             result = invalid_arguments(a, name, args, &timeout);
@@ -947,9 +887,8 @@ static int run_calls(Agent *a, const cJSON *calls, bool *ran) {
         cJSON *d = one("name", name);
         cJSON_AddItemToObject(d, "args", cJSON_Duplicate(args, true));
         /* where the command's output is being written, for a display to show it as it comes */
-        char *out = runs ? tool_output_path(a, k) : NULL;
+        AUTO_FREE char *out = runs ? tool_output_path(a, k) : NULL;
         cJSON_AddItemToObject(d, "output", out ? cJSON_CreateString(out) : cJSON_CreateNull());
-        free(out);
         agent_observe(a, "tool_start", d);
         if (!result) result = bash ? tool_bash(a, args, timeout, k, &stopped) : fmt("unknown tool %s", name);
         if (stopped) {
@@ -981,8 +920,8 @@ static const char *run_turn(Agent *a, char **summary) {
     for (;;) {
         double max_turns = jget_truthy(a->cfg, "max_turns") ? jnum(a->cfg, "max_turns", 0) : 1e9;
         if ((double)(meta_int(a, "turn") - start_turn) >= floor(max_turns)) {
-            char *shown = json_dump(cfg(a, "max_turns"), 0), *text = fmt("max_turns=%s reached", shown);
-            free(shown);
+            AUTO_FREE char *shown = json_dump(cfg(a, "max_turns"), 0);
+            char *text = fmt("max_turns=%s reached", shown);
             return done(summary, "stopped_max_turns", text);
         }
         if (g_cancel) return NULL;
@@ -1016,9 +955,9 @@ static const char *run_turn(Agent *a, char **summary) {
         }
         cJSON *calls = cJSON_Duplicate(jobj(msg, "tool_calls"), true);
         int ncalls = cJSON_GetArraySize(calls);
-        char *reply = chat_text(jobj(msg, "content")), *stripped = str_strip(reply);
+        char *reply = chat_text(jobj(msg, "content"));
+        AUTO_FREE char *stripped = str_strip(reply);
         bool empty = !ncalls && !*stripped && !incomplete;
-        free(stripped);
         if (empty) {
             /* A completed request can still contain no answer. Retried without adding empty assistant turns or
                extra notes to the context; usage keeps every attempt. */
@@ -1045,11 +984,9 @@ static const char *run_turn(Agent *a, char **summary) {
         empty_replies = 0;
         cJSON_AddItemToArray(a->items, msg);
         if (incomplete) {
-            cJSON *reason = cut_details();
-            char *details = json_dump(reason, JF_ASCII);
-            cJSON_Delete(reason);
+            AUTO_JSON cJSON *reason = cut_details();
+            AUTO_FREE char *details = json_dump(reason, JF_ASCII);
             sl_take(&a->notes, fmt("[harness] the model response was cut off: %s", details));
-            free(details);
         }
         if (*reply) agent_observe(a, "assistant", one("text", reply));
         bool ran = false;
@@ -1062,12 +999,11 @@ static const char *run_turn(Agent *a, char **summary) {
         }
         agent_load_transcript_if_edited(a, "mid-turn");     /* edited through bash during this turn: keep the edit */
         flush_notes(a);                                     /* so transcript.json is exactly what the next call sends */
-        char *line = agent_status_line(a);
+        AUTO_FREE char *line = agent_status_line(a);
         const cJSON *wanted = cfg(a, "status_line");
         if (!wanted || jtruthy(wanted)) agent_append_note(a, line);
         int saved = agent_save_transcript(a, true);
         agent_log(a, "%s | %d tool calls | %d items", line + 10, ncalls, cJSON_GetArraySize(a->items));
-        free(line);
         if (saved != 0) {
             free(reply);
             return unsaved(a, summary, false);
@@ -1097,11 +1033,9 @@ int agent_submit(Agent *a, const char *text, Outcome *out) {
         }
         const char *where = jstr(a->cfg, "workdir") ? jstr(a->cfg, "workdir") : ".";
         bool trusted = !cJSON_IsFalse(cfg(a, "project_instructions"));
-        char *context = first && a->with_context ? context_block(where, trusted) : xstrdup("");
-        char *message = fmt("%s%s", context, text);
+        AUTO_FREE char *context = first && a->with_context ? context_block(where, trusted) : xstrdup("");
+        AUTO_FREE char *message = fmt("%s%s", context, text);
         cJSON_AddItemToArray(a->items, chat_user(message));
-        free(message);
-        free(context);
         jset_str(a->meta, "status", "running");
         jset_num(a->meta, "asked", now_s());
         agent_log(a, "turn %lld: model=%s, %d items", meta_int(a, "turn") + 1,
