@@ -593,7 +593,8 @@ const char *t_release(void) {
         t_opts at_root = {.cwd = BAREC_ROOT, .timeout_s = 300};
         t_result r = RUN(&at_root, "make", "-s", arg);
         EXPECT_EXIT(r, 0);
-        write_file(done, r.err, strlen(r.err));        /* what the build said, for builds_without_warnings */
+        /* what the build said, for builds_without_warnings */
+        REQUIRE(write_file(done, r.err, strlen(r.err)) == 0);
         t_result_free(&r);
         free(arg);
     }
@@ -900,7 +901,7 @@ int t_agent_run(const char *session, const char *task) {
         char *path = path_join(session, "config.json");
         cJSON *cfg = json_load_file(path);
         cJSON *id = session_identity(jstr(cfg, "workdir") ? jstr(cfg, "workdir") : ".", false, false);
-        state_save(session, id, &error);
+        REQUIRE(state_save(session, id, &error) == 0);
         cJSON_Delete(id);
         cJSON_Delete(cfg);
         free(path);

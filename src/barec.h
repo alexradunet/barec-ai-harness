@@ -14,6 +14,9 @@
 
 #define BAREC_VERSION "0.3.0"
 
+/* On what saves something: a caller that ignores the result does not compile, as a save that fails stops the turn. */
+#define MUST_CHECK __attribute__((warn_unused_result))
+
 /* ---- util.c ---------------------------------------------------------------------------------------------------- */
 typedef struct {
     char *s;
@@ -80,8 +83,8 @@ void sha256_hex(const void *data, size_t n, char out[65]);
 void random_hex(char *out, size_t hex_chars);                  /* at most 128; out holds hex_chars + 1 */
 
 char *read_file(const char *path, size_t *len);
-int write_file(const char *path, const void *data, size_t n);
-int write_file_atomic(const char *path, const void *data, size_t n);
+MUST_CHECK int write_file(const char *path, const void *data, size_t n);
+MUST_CHECK int write_file_atomic(const char *path, const void *data, size_t n);
 int mkdir_p(const char *path, mode_t mode);
 bool path_exists(const char *path);
 bool is_dir(const char *path);
@@ -89,7 +92,7 @@ bool is_file(const char *path);
 double file_mtime(const char *path);
 long long file_size(const char *path);
 int rm_rf(const char *path);
-int copy_file(const char *from, const char *to);
+MUST_CHECK int copy_file(const char *from, const char *to);
 char *path_join(const char *a, const char *b);
 char *path_dir(const char *path);
 const char *path_base(const char *path);
@@ -103,7 +106,7 @@ char *which(const char *name);
 #define JF_ASCII 4                  /* ensure_ascii=True */
 char *json_dump(const cJSON *v, int flags);
 cJSON *json_load_file(const char *path);
-int json_save(const char *path, const cJSON *v, int flags);     /* atomic; indent=1 plus newline when JF_INDENT */
+MUST_CHECK int json_save(const char *path, const cJSON *v, int flags); /* atomic; indent=1, newline when JF_INDENT */
 const char *jstr(const cJSON *obj, const char *key);            /* NULL unless a string */
 double jnum(const cJSON *obj, const char *key, double fallback);
 bool jtruthy(const cJSON *v);                                   /* Python truthiness */
@@ -210,7 +213,7 @@ cJSON *load_settings(void);
    config.json, else config_dir(). vault_check says at startup whether it can be used: -1 with *error set if not. */
 char *vault_dir(void);
 int vault_check(const cJSON *settings, char **error);
-int save_setting(const char *key, cJSON *value, char **error);  /* takes value */
+MUST_CHECK int save_setting(const char *key, cJSON *value, char **error);  /* takes value */
 
 /* THE color roles: each is a key of display.colors, a field of DisplayConfig and one of Palette. A new role is one row
    here and, in the same place, a value in each of render.c's PALETTES, which the compiler asks for. */
@@ -261,7 +264,7 @@ char *git_root(const char *cwd);
 /* The repository root of cwd, or its real path outside one; *here (may be NULL) gets the real path of cwd. */
 char *project_root(const char *cwd, char **here);
 int trust_level(const char *cwd);                               /* 1 trusted, 0 untrusted, -1 not said */
-int set_trust(const char *cwd, bool trusted, char **error);
+MUST_CHECK int set_trust(const char *cwd, bool trusted, char **error);
 char *probe_first_model(const char *api_base, const char *key);
 /* api_base with any trailing slashes dropped, then path. */
 char *api_url(const char *api_base, const char *path);
@@ -331,8 +334,8 @@ void agent_close(Agent *a);
 void agent_load_config(Agent *a);
 void agent_log(Agent *a, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 void agent_observe(Agent *a, const char *kind, cJSON *data);    /* takes data */
-int agent_save_transcript(Agent *a, bool good);         /* 0, or -1 after reporting why */
-int agent_save_meta(Agent *a);
+MUST_CHECK int agent_save_transcript(Agent *a, bool good);         /* 0, or -1 after reporting why */
+MUST_CHECK int agent_save_meta(Agent *a);
 void agent_load_transcript_if_edited(Agent *a, const char *when);
 void agent_append_note(Agent *a, const char *text);
 char *agent_status_line(Agent *a);
@@ -399,7 +402,7 @@ int session_lock(const char *dir, int *fd, char **error);
 void session_unlock(int *fd);
 char *session_unsupported(const char *dir);                     /* why dir cannot be opened, or NULL */
 cJSON *state_load(const char *dir, char **error);
-int state_save(const char *dir, const cJSON *state, char **error);
+MUST_CHECK int state_save(const char *dir, const cJSON *state, char **error);
 cJSON *session_identity(const char *cwd, bool interactive, bool project);
 /* A new session, published only once complete; NULL with *error. */
 char *session_create(const char *cwd, bool interactive, const cJSON *overrides, bool project, char **error);
