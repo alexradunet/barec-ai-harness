@@ -7,10 +7,12 @@ CC ?= cc
 PREFIX ?= /usr/local
 CFLAGS ?= -O2 -g
 BUILD ?= build
+# The C standard of barec's own code. CI also builds it as C23, so that a compiler that defaults to that is no surprise.
+STD = c11
 # -Wformat=2 checks every printf-style format, so none is built at run time; -Wimplicit-fallthrough wants a case that
 # runs into the next to say so. The rest catch what -Wall leaves: a name that hides another, a narrowing or
 # sign-changing conversion, a function without a prototype, a cast that drops const, a variable-length array.
-WARN = -std=c11 -Wall -Wextra -Werror -Wformat=2 -Wimplicit-fallthrough -Wshadow -Wconversion -Wstrict-prototypes \
+WARN = -std=$(STD) -Wall -Wextra -Werror -Wformat=2 -Wimplicit-fallthrough -Wshadow -Wconversion -Wstrict-prototypes \
        -Wmissing-prototypes -Wcast-qual -Wvla -Wpointer-arith -Wundef
 DEFS = -D_XOPEN_SOURCE=700 -D_DEFAULT_SOURCE
 UNAME := $(shell uname -s)
