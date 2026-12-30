@@ -65,7 +65,7 @@ Every setting is in [config.md](config.md).
 
 ## In a session
 
-The interactive session is a line-based prompt (readline) in a terminal that scrolls: there is no full-screen view.
+The interactive session is a line-based prompt in a terminal that scrolls: there is no full-screen view.
 Above the prompt you see the model's reply as it streams (its reasoning dimmed, when the server sends it), a line for
 each command it runs followed by the last six lines of the output (all of it is in the session's `log/outputs/`), a
 line when the transcript was edited, and retries. One blank line separates what you sent, the reasoning, the reply and
@@ -97,7 +97,7 @@ or model configuration ([display settings](config.md#global-display-settings)).
 | Ctrl-C at the prompt | clear what is typed |
 | Ctrl-D, `/quit` | leave; the conversation stays in the terminal's scrollback |
 | Tab on a word that starts with `@` | complete a file path of the working folder, keeping the `@` |
-| ↑, ↓, Ctrl-R | readline's history of what you sent in this run (it is not saved between runs) |
+| ↑, ↓, Ctrl-R | the history of what you sent in this run (it is not saved between runs) |
 
 An `@path` is sent as typed: barec does not read the file for you; the model opens it itself. That makes a prompt file
 reusable: `review @prompts/review.md`.

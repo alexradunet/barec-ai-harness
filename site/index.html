@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>barec: a shell for the model, in one small C program</title>
-  <meta name="description" content="An agent for any OpenAI-compatible model: one small C program that gives the model a
+  <title>barec: a shell for the model, in one small Go program</title>
+  <meta name="description" content="An agent for any OpenAI-compatible model: one small Go program that gives the model a
     shell and gets out of the way. Alpha, with no sandbox.">
   <meta name="author" content="Alex Radu">
   <meta name="theme-color" content="#071413">
@@ -12,12 +12,12 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <meta property="og:type" content="website">
   <meta property="og:title" content="barec">
-  <meta property="og:description" content="One small C program that gives a model a shell and gets out of the way.">
+  <meta property="og:description" content="One small Go program that gives a model a shell and gets out of the way.">
   <meta property="og:url" content="https://alexradunet.github.io/barec-ai-harness/">
   <meta property="og:image" content="https://alexradunet.github.io/barec-ai-harness/og.png?2">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="barec: Bash Agent, Reduced to Essentials, in C. Beside it, a drawing of a laptop.">
+  <meta property="og:image:alt" content="barec: Bash Agent, Reduced to Essentials. Beside it, a drawing of a laptop.">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preload" href="fonts/bricolage-grotesque-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="basm.css">
@@ -37,8 +37,8 @@
   <main class="bento">
     <header class="tile band--carmine stack" style="--span: 8">
       <h1 class="display">barec</h1>
-      <p class="lede initials"><b>B</b>ash <b>A</b>gent, <b>R</b>educed to <b>E</b>ssentials, in <b>C</b>.</p>
-      <p class="large">One small C program that gives a model a shell and gets out of the way. It works with any
+      <p class="lede initials"><b>B</b>ash <b>A</b>gent, <b>R</b>educed to <b>E</b>ssentials: bare, and it began in <b>C</b>.</p>
+      <p class="large">One small Go program that gives a model a shell and gets out of the way. It works with any
         OpenAI-compatible server.</p>
       <p class="actions"><a class="button" href="#install">Install</a>
         <a class="large" href="https://github.com/alexradunet/barec-ai-harness">Code on GitHub</a></p>
@@ -186,11 +186,10 @@ barec -c -p "and now the docs"</pre>
 >url=https://github.com/alexradunet/barec-ai-harness/releases/latest/download
 wget -qO- $url/barec-linux-$(uname -m).tar.gz | tar -xz
 install -Dm755 barec-linux-$(uname -m)/barec ~/.local/bin/barec</pre>
-      <p>This binary includes GNU readline, so it is under the GPL, version 3. barec's own code is MIT.</p>
     </section>
     <section class="tile tile--full stack" style="--span: 5">
       <h3>On macOS, or from source</h3>
-      <p>You need a C compiler, GNU make, <code>bash</code>, and the libcurl and readline headers. The
+      <p>You need Go and <code>bash</code>. The
         <a href="https://github.com/alexradunet/barec-ai-harness#from-source">README</a> lists the packages for each system.</p>
 <pre tabindex="0" role="region" aria-label="Install from source">git clone https://github.com/alexradunet/barec-ai-harness
 cd barec-ai-harness
@@ -255,19 +254,20 @@ done</pre>
 
     <h2 id="inside">Inside</h2>
     <section class="tile stack" style="--span: 7">
-      <h3>About 8,000 lines of C</h3>
-      <p>Fourteen source files and one header, <code>barec.h</code>, that declares everything.</p>
+      <h3>About 9,000 lines of Go</h3>
+      <p>One package, <code>cmd/barec</code>, and its tests beside it.</p>
       <table class="files">
-        <tr><td><code>agent.c</code></td><td>the loop</td></tr>
-        <tr><td><code>bash.c</code></td><td>the one tool</td></tr>
-        <tr><td><code>chat.c http.c sse.c</code></td><td>requests to the model server, and its streamed
+        <tr><td><code>agent.go</code></td><td>the loop</td></tr>
+        <tr><td><code>bash.go</code></td><td>the one tool</td></tr>
+        <tr><td><code>chat.go http.go sse.go</code></td><td>requests to the model server, and its streamed
           replies</td></tr>
-        <tr><td><code>session.c config.c</code></td><td>sessions, crash recovery, trust, skills and settings</td></tr>
-        <tr><td><code>repl.c render.c markdown.c</code></td><td>the interactive session</td></tr>
-        <tr><td><code>main.c cli.c</code></td><td>flags and commands</td></tr>
-        <tr><td><code>util.c text.c</code></td><td>strings, files, JSON, processes and errors</td></tr>
+        <tr><td><code>session.go config.go</code></td><td>sessions, crash recovery, trust, skills and settings</td></tr>
+        <tr><td><code>repl.go render.go markdown.go</code></td><td>the interactive session</td></tr>
+        <tr><td><code>main.go cli.go</code></td><td>flags and commands</td></tr>
+        <tr><td><code>util.go text.go json.go</code></td><td>strings, files, JSON, processes and errors</td></tr>
       </table>
-      <p>It links libc, libcurl and readline, and includes cJSON and md4c. Every change is tested on Ubuntu and macOS,
+      <p>It is a static binary, built from Go's standard library and three modules: goldmark, ergochat/readline and
+        golang.org/x/sys. Every change is tested on Ubuntu and macOS,
         against a fake model server. It is written to build on the BSDs too, but nothing tests that.</p>
     </section>
     <section class="tile tile--full stack" style="--span: 5">

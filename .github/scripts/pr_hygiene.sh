@@ -17,8 +17,9 @@ result=$(jq -n --argjson pr "$pr" --argjson files "$files" --arg marker "$marker
     def listed($paths): "`" + ($paths[:4] | join(", ")) + "`" + (if ($paths | length) > 4 then " ..." else "" end);
     ($pr.body // "") as $text
     | ($pr.head.ref // "") as $ref
-    | [$files[] | select(. == "src/repl.c" or . == "src/render.c")] as $visual
-    | [$files[] | select(IN("prompt.md", "src/agent.c", "src/bash.c", "src/chat.c", "src/session.c"))] as $core
+    | [$files[] | select(. == "cmd/barec/repl.go" or . == "cmd/barec/render.go")] as $visual
+    | [$files[] | select(IN("prompt.md", "cmd/barec/agent.go", "cmd/barec/bash.go", "cmd/barec/chat.go",
+        "cmd/barec/session.go"))] as $core
     | [
         (if ($visual | length) > 0 and ($text | test("!\\[|<img\\b|user-attachments/assets/|"
                                                      + "\\.(?:png|jpe?g|gif|webp|mp4|mov|webm)\\b|```"; "i") | not)

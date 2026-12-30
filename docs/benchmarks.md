@@ -1,22 +1,17 @@
 # Benchmark runs
 
 The Python version of Freehand kept its agent loop in standard-library Python that was copied into task containers,
-and shipped a Harbor adapter. Neither exists any more. This version is one C program, `barec`, and has no
+and shipped a Harbor adapter. Neither exists any more. This version is one Go program, `barec`, and has no
 benchmark adapter of its own; a benchmark harness runs it as a command, headless.
 
 ## Getting the binary into a task container
 
-`barec` built from source links dynamically against libcurl and readline (and the C library), so it runs
-in another container only when the container has compatible versions of those libraries. Three ways that work:
+`barec` is a static binary: it is built without cgo and needs no library of the container it runs in. Two ways to
+get it there:
 
-- **Use a released binary** ([README](../README.md#install)): it is static and runs in any Linux container.
-- **Build it in the container**, with a C compiler, make and the libcurl and readline headers (on Debian and Ubuntu:
-  `build-essential libcurl4-openssl-dev libreadline-dev`; on Alpine: `build-base curl-dev readline-dev`), from a
-  checkout:
-  `make && make install PREFIX=/usr/local`.
-- **Build it on an image of the same distribution and release** as the task container, and copy `build/barec` in.
-  The container then needs the runtime libraries (on Debian and Ubuntu: `libcurl4` and `libreadline8`; on
-  Alpine: `libcurl` and `readline`).
+- **Use a released binary** ([README](../README.md#install)).
+- **Build it once**, anywhere with Go, from a checkout (`make`), and copy `build/barec` into the container. For a
+  container of another architecture, build for it: `GOARCH=arm64 make`.
 
 The task container also needs `bash`, and, if the model is to use it, `git`.
 

@@ -16,19 +16,13 @@ whatever the model writes into the folder is there when you open it on your mach
 Save this as `Dockerfile` in an empty folder:
 
 ```dockerfile
-FROM debian:bookworm-slim
+FROM golang:bookworm
 
-# A C compiler, make and the libcurl and readline headers build barec; git is for the model.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends build-essential libcurl4-openssl-dev libreadline-dev \
-      git curl ca-certificates \
- && rm -rf /var/lib/apt/lists/*
-
+# The image has Go, which builds barec, and git and curl, which are for the model.
 # Built from the source on GitHub; --build-arg BAREC_REF=<branch or tag> picks another version
 ARG BAREC_REPO=https://github.com/alexradunet/barec-ai-harness
 ARG BAREC_REF=main
 RUN git clone --depth 1 --branch "$BAREC_REF" "$BAREC_REPO" /tmp/barec \
- && make -C /tmp/barec \
  && make -C /tmp/barec install PREFIX=/usr/local \
  && rm -rf /tmp/barec
 
@@ -39,14 +33,15 @@ WORKDIR /work
 ENTRYPOINT ["barec"]
 ```
 
-The compiler stays in the image, which is useful to the model; add what your projects need to build and test
-(`nodejs`, `python3`, ...) to the `apt-get install` line, so the model does not have to install it on every run.
+Go stays in the image, which is useful to the model; add what your projects need to build and test
+(`nodejs`, `python3`, ...) with an `apt-get install` line, so the model does not have to install it on every run.
+The binary itself is static, so it can also be copied into any other image: `COPY --from=... /usr/local/bin/barec`.
 
 ```bash
 docker build -t barec .
 ```
 
-The build steps are the ones `make` and `make install` run anywhere; this Dockerfile itself has not been built as
+The build step is the one `make install` runs anywhere; this Dockerfile itself has not been built as
 part of barec's tests.
 
 ## Reaching the model server

@@ -1,6 +1,6 @@
 # Philosophy
 
-barec is an agent for OpenAI-compatible models: one C program, a small set of dependencies, and a harness
+barec is an agent for OpenAI-compatible models: one Go program, a small set of dependencies, and a harness
 that leaves the decisions to the model. Two ideas meet in it. From
 [Freehand](https://arxiv.org/abs/2612.02442) it takes the agent loop: give the model a shell, its own memory and a meter, and let it decide everything else. From
 [hax](https://github.com/OleksandrChekhovskyi/hax) it takes the way the program itself grows: through files,
@@ -138,17 +138,17 @@ per session, when none is configured.
 
 ### A rich terminal display
 
-The interactive session is a readline prompt that scrolls; your terminal keeps its scrollback. Where another program
+The interactive session is a line-editing prompt that scrolls; your terminal keeps its scrollback. Where another program
 does a job well, barec uses it: `$EDITOR` for the transcript, your own shell for your own commands (there is no
 `!command`: run it in a terminal and paste what the model should see).
 
 ## Dependencies
 
-libc, libcurl, readline and the vendored cJSON and md4c. md4c, a CommonMark parser in one C file, is the one
-exception made since: drawing a reply's Markdown well needs a whole parser, and a vendored file adds no system
-package. Each dependency is a lasting cost to every build, port and audit, so
-the default answer to a new library is no. Code builds with `-std=c11 -Wall -Wextra -Werror` on Linux and macOS,
-which CI tests, and is written to build on the BSDs, which it does not.
+Go's standard library, and three modules where it has nothing: goldmark, a CommonMark parser, because drawing a
+reply's Markdown well needs a whole parser; ergochat/readline, the prompt's line editor; and golang.org/x/sys, for the
+terminal's settings and file locks. The tests add creack/pty, for a pseudo-terminal. Each dependency is a lasting cost
+to every build, port and audit, so the default answer to a new library is no. The program builds without cgo, into a
+static binary, on Linux and macOS, which CI tests, and is written to build on the BSDs, which it does not.
 
 ## The bar for a new feature
 

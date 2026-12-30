@@ -20,7 +20,7 @@ pre code { font-size: inherit; overflow-wrap: normal; }
 /* The warning: what it is on the left, what to do about it on the right. */
 .warning { display: grid; grid-template-columns: 1fr 2fr; gap: var(--space-3) var(--space-5); align-items: center; }
 
-/* The terminal keeps barec's own 256-color palette for a dark background (src/render.c). */
+/* The terminal keeps barec's own 256-color palette for a dark background (cmd/barec/render.go). */
 .terminal {
   --term-user: #d7875f;   /* 173 */
   --term-tool: #d7d75f;   /* 185 */

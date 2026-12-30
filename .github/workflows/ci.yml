@@ -12,6 +12,7 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The runners come with Go, and that Go fetches the version go.mod names when it is older.
 jobs:
   test:
     name: Build and test (${{ matrix.os }})
@@ -23,62 +24,33 @@ jobs:
         os: [ubuntu-latest, macos-15, macos-15-intel]    # macos-15 is Apple silicon
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install libcurl and readline headers (Linux)
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libreadline-dev
-      - name: Install GNU readline (macOS; libcurl comes with the SDK)
-        if: runner.os == 'macOS'
-        run: brew install readline
       - run: make
       - run: ./build/barec --version
       - run: make test
 
   quality:
-    name: Lint and sanitizers
+    name: Lint and the race detector
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libreadline-dev
-      - name: Source rules (banned functions, line length)
+      - name: Source rules (gofmt, go vet, function and line length)
         run: make check
-      - name: The code is also valid C23
-        run: make STD=c2x BUILD=build/c23           # c2x: the name GCC 13 knows it by
-      - name: Tests against the address and undefined-behaviour sanitizer build
-        run: make san
-      - name: Tests against the thread sanitizer build
-        run: |
-          sudo sysctl vm.mmap_rnd_bits=28       # the sanitizer of older compilers cannot start with more
-          make tsan
+      - name: Tests with the race detector, in the tests and in the binary they run
+        run: make race
 
   fuzz:
-    name: Fuzz the parsers (libFuzzer)
+    name: Fuzz the parsers
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libreadline-dev clang-18 libclang-rt-18-dev
       - name: Each target for two minutes, from fuzz/corpus
-        run: make fuzz FUZZ_CC=clang-18 FUZZ_SECONDS=120
+        run: make fuzz FUZZ_SECONDS=120
       - name: Keep the inputs that crashed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-crashes
-          path: build/fuzz/crash-*
+          path: cmd/barec/testdata/fuzz/
           if-no-files-found: ignore
-
-  tidy:
-    name: clang-tidy (advisory)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    # Reports without blocking a merge until the checks in .clang-tidy have proved their worth on barec.
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev libreadline-dev clang-tidy-18
-      - run: make tidy TIDY=clang-tidy-18

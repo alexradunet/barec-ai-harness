@@ -2,54 +2,53 @@
 # It finds `bash` on the PATH of whoever starts it, like any other build.
 {
   lib,
-  stdenv,
+  buildGoModule,
   bash,
-  curl,
   git,
-  readline,
 }:
 let
-  # The version lives in one place, src/barec.h.
+  # The version lives in one place, cmd/barec/version.go.
   versionLine =
-    lib.findFirst (lib.hasPrefix "#define BAREC_VERSION ") (throw "no BAREC_VERSION in src/barec.h")
-      (lib.splitString "\n" (builtins.readFile ./src/barec.h));
+    lib.findFirst (lib.hasPrefix "const barecVersion = ") (throw "no barecVersion in cmd/barec/version.go")
+      (lib.splitString "\n" (builtins.readFile ./cmd/barec/version.go));
 in
-stdenv.mkDerivation {
+buildGoModule {
   pname = "barec";
   version = builtins.elemAt (lib.splitString "\"" versionLine) 1;
 
   src = lib.fileset.toSource {
     root = ./.;
     fileset = lib.fileset.unions [
-      ./Makefile
+      ./go.mod
+      ./go.sum
+      ./embed.go
       ./install.sh
       ./prompt.md
-      ./src
-      ./vendor
+      ./cmd
       ./skills
       ./tests
       ./fuzz
     ];
   };
 
-  buildInputs = [
-    curl
-    readline
+  # The hash of the modules go.sum names: `nix build` says the new one when go.mod changes.
+  vendorHash = "sha256-YTKAOsEQcLgQtaLnXdNXnN55UiV2VTVBpdf6Y9cyhg0=";
+
+  subPackages = [ "cmd/barec" ];
+  # No C: the binary is static.
+  env.CGO_ENABLED = 0;
+  ldflags = [
+    "-s"
+    "-w"
   ];
 
-  enableParallelBuilding = true;
-  makeFlags = [ "PREFIX=${placeholder "out"}" ];
-
-  doCheck = true;
   nativeCheckInputs = [
     bash
-    curl
     git
   ];
-  checkTarget = "test";
 
   meta = {
-    description = "An agent for any OpenAI-compatible model: one small C program that gives the model a shell";
+    description = "An agent for any OpenAI-compatible model: one small Go program that gives the model a shell";
     homepage = "https://github.com/alexradunet/barec-ai-harness";
     license = lib.licenses.mit;
     mainProgram = "barec";

@@ -19,7 +19,7 @@
 ## AI disclosure & checklist
 
 - [ ] AI disclosure: <!-- write "No AI used" or "AI-assisted (personally tested and verified)" -->
-- [ ] `make` builds without warnings and `make test` passes
+- [ ] `make` builds, and `make test` and `make check` pass
 - [ ] Left `CHANGELOG.md` untouched (maintainers update it at release time)
 - [ ] No change to what the model sees (prompt, tool descriptions, status line, notes), or benchmark evidence attached
-- [ ] No new library dependency beyond libcurl, readline and the vendored cJSON and md4c
+- [ ] No new module in `go.mod`

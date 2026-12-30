@@ -57,7 +57,7 @@ ignored; edit the global file instead. For example, in `${XDG_CONFIG_HOME:-~/.co
 `theme` is `auto`, `dark` or `light` (default `auto`). On an interactive color terminal when `TERM` says `256color`
 or `COLORTERM` is set, `auto` asks the terminal its background once with OSC 11, then falls back to `COLORFGBG`, then
 to the existing default. A short timeout, a malformed or unsupported answer, or input already being typed leaves the
-fallback in place; ordinary input is left queued or replayed to readline. Late and fragmented replies are filtered at
+fallback in place; ordinary input is left queued or replayed to the prompt. Late and fragmented replies are filtered at
 the input boundary rather than becoming prompt text. `dark` and `light` skip the query. `NO_COLOR`, `TERM=dumb`, pipes
 and headless runs never query the terminal.
 
@@ -186,7 +186,7 @@ keys above it takes the following; they are not read from your config.json, so c
 | `BAREC_DISPLAY_DEFAULTS` | absolute path to a JSON display object, layered below user `display` |
 | the variable named by `api_key_env` | the server's API key |
 | `VISUAL`, `EDITOR` | the editor `/edit` opens (`vi` without either) |
-| `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY`, `NO_PROXY` | read by libcurl |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | the proxy for requests to the model server |
 | `NO_COLOR` | no colours in the terminal output |
 
 For `install.sh`: `PREFIX` (default `~/.local`), `BAREC_REPO` and `BAREC_REF` (what to download when it is

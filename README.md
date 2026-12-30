@@ -1,8 +1,8 @@
 # barec
 
-**B**ash **A**gent, **R**educed to **E**ssentials, in **C**.
+**B**ash **A**gent, **R**educed to **E**ssentials: bare, and it began in **C**.
 
-**An agent for any OpenAI-compatible model: one small C program that gives the model a shell and gets out of the way.**
+**An agent for any OpenAI-compatible model: one small Go program that gives the model a shell and gets out of the way.**
 
 barec runs one loop against an OpenAI-compatible Chat Completions server. The model
 gets one `bash` tool, a transcript it can edit, and a status line. Everything else is left to the model, or to you and
@@ -36,8 +36,8 @@ tool description word for word, because that is the design the paper measured. F
 | What stays in context | automatic compaction | the model edits its own transcript |
 
 What is left out, and the Unix pattern that covers each need, is in [docs/philosophy.md](docs/philosophy.md). There
-are no plugins, MCP, hooks, plan mode, permission prompts or TUI. Dependencies are libc, libcurl, readline and the
-vendored cJSON and md4c.
+are no plugins, MCP, hooks, plan mode, permission prompts or TUI. Dependencies are Go's standard library and three
+modules: goldmark, ergochat/readline and golang.org/x/sys.
 
 ## Install
 
@@ -60,40 +60,38 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.profile
 
 Alpine also needs `bash` for the model's commands: `apk add bash`, as root.
 
-GNU readline is linked into that binary, so it is distributed under the GPL, version 3; barec's own code stays MIT.
-
 ### From source
 
-It takes a few seconds. You need a C compiler, GNU make (`gmake` on the BSDs), the
-libcurl and readline headers, and `bash`, which runs the model's commands:
+It takes a few seconds. You need [Go](https://go.dev/dl/), the version `go.mod` names or newer, and `bash`, which
+runs the model's commands:
 
 ```sh
-sudo apt-get install build-essential libcurl4-openssl-dev libreadline-dev git   # Debian, Ubuntu
-sudo dnf install gcc make libcurl-devel readline-devel git                       # Fedora
-sudo pacman -S --needed base-devel curl readline git                             # Arch
-sudo zypper install gcc make libcurl-devel readline-devel git                    # openSUSE
-apk add build-base curl-dev readline-dev bash git                                # Alpine, as root
-xcode-select --install && brew install readline                                  # macOS
+sudo apt-get install golang-go git      # Debian, Ubuntu
+sudo dnf install golang git             # Fedora
+sudo pacman -S --needed go git          # Arch
+sudo zypper install go git              # openSUSE
+apk add go bash git                     # Alpine, as root
+brew install go                         # macOS
 ```
 
-On any other Linux, install the same things under the names your distribution gives them. Then:
+A distribution's Go that is older than `go.mod` asks for usually downloads the one it needs by itself; where it is set
+not to, install Go from go.dev. Then:
 
 ```sh
 git clone https://github.com/alexradunet/barec-ai-harness && cd barec-ai-harness
 make && make install PREFIX=~/.local       # ~/.local/bin/barec; as root, PREFIX=/usr/local is the default
 ```
 
-Or let `install.sh` do both. It installs into `~/.local/bin` (set `PREFIX` to choose another place), says which package
-is missing, and upgrades when it is run again:
+Or let `install.sh` do both, without make. It installs into `~/.local/bin` (set `PREFIX` to choose another place), says
+what is missing, and upgrades when it is run again:
 
 ```sh
 curl -LsSf https://raw.githubusercontent.com/alexradunet/barec-ai-harness/main/install.sh | sh
 wget -qO- https://raw.githubusercontent.com/alexradunet/barec-ai-harness/main/install.sh | sh     # Alpine has no curl at first
 ```
 
-A binary built this way is linked against the system's libcurl, readline and C library, so build it on the distribution that will
-run it: one built on Debian does not run on Alpine, which has musl instead of glibc. On Alpine, `apk add libcurl
-readline bash` is all it needs to run, so the build packages can go afterwards.
+The binary is static: it is built without cgo and needs no library of the system it runs on, so one built on Debian
+runs on Alpine too. It needs `bash` there, and the CA certificates most systems have.
 
 Every change is tested on Ubuntu and macOS. barec is written to build on the BSDs too, but nothing tests it there.
 
@@ -170,10 +168,10 @@ See [docs/security.md](docs/security.md). To report a vulnerability, see [SECURI
 ## Development
 
 ```sh
-make          # build/barec, no warnings allowed
-make test     # the C tests drive the binary against a fake model server
-make san      # the same tests against an ASan/UBSan build
-make tsan     # the same tests against a ThreadSanitizer build
+make          # build/barec, a static binary
+make test     # the Go tests drive the binary against a fake model server
+make race     # the same tests with the race detector
+make check    # gofmt, go vet, function and line length
 ```
 
 The rules for a change are in [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md).

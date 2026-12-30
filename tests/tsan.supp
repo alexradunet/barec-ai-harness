@@ -1,3 +1,0 @@
-# cJSON keeps where the last parse failed in a global. barec parses on one thread; in the tests the fake server's
-# threads parse too.
-race:cJSON_ParseWithLengthOpts

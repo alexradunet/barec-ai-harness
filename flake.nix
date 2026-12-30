@@ -1,5 +1,5 @@
 {
-  description = "barec: an agent for any OpenAI-compatible model, one small C program";
+  description = "barec: an agent for any OpenAI-compatible model, one small Go program";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 

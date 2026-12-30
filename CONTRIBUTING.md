@@ -20,17 +20,18 @@ barec has one design rule: **minimal for the model, complete for the human.**
 ## Pull requests
 
 ```bash
-make                       # must build without warnings (-Wall -Wextra -Werror)
-make test                  # the C tests drive the binary against a fake model server
-make san                   # the same tests under the address and undefined-behaviour sanitizers
-make tsan                  # the same tests under the thread sanitizer
+make                       # build/barec
+make test                  # the Go tests drive the binary against a fake model server
+make race                  # the same tests with the race detector
+make check                 # gofmt, go vet, function and line length
 ```
 
 All of these must pass; CI runs them on Linux, and the first two on macOS too (see [docs/ci.md](docs/ci.md)). In
 addition:
 
 - Add or update a test for any change in behaviour. Tests never call a real model API.
-- Keep the dependencies to libc, libcurl, readline and the vendored cJSON and md4c.
+- Keep the dependencies to Go's standard library, goldmark, ergochat/readline, golang.org/x/sys and, for the tests,
+  creack/pty.
 - Lines are at most 120 columns. Comments say why, not what.
 - Do not edit [CHANGELOG.md](CHANGELOG.md) in ordinary pull requests; maintainers update it at release time.
 - Keep a pull request to one change.
@@ -43,16 +44,16 @@ so it loads [AGENTS.md](AGENTS.md).
 ## Layout
 
 ```
-prompt.md          the system prompt, compiled into the binary ({transcript_path} and {image_part} filled in at start)
-src/main.c         entry point; cli.c the command line and its commands
-src/agent.c        the agent loop: open, submit and close a session, and the saves; bash.c the one tool; chat.c the
-                   Chat Completions requests; sse.c, http.c transport
-src/session.c      sessions on disk (lock, state.json, create, fork), trust, skills and the first message's context
-src/config.c       barec's folders, the person's settings and defaults, what the model server says about itself
-src/repl.c         the interactive session; render.c its output
-src/text.c         wording shared by several parts; util.c strings, files, hashes, JSON and processes
-vendor/            cJSON, md4c (the Markdown parser that src/markdown.c draws from)
-tests/             the C tests (t.h is their API); golden/ holds what the model must keep seeing
+prompt.md               the system prompt, compiled into the binary ({transcript_path} and {image_part} filled in at
+                        start); embed.go compiles it and the built-in skills in
+cmd/barec/main.go       entry point and the command line; cli.go its commands
+cmd/barec/agent.go      the agent loop: open, submit and close a session, and the saves; bash.go the one tool; chat.go
+                        the Chat Completions requests; sse.go, http.go transport
+cmd/barec/session.go    sessions on disk (lock, state.json, create, fork), trust, skills and the first message's context
+cmd/barec/config.go     barec's folders, the person's settings and defaults, what the model server says about itself
+cmd/barec/repl.go       the interactive session; render.go its output; markdown.go draws a reply's Markdown
+cmd/barec/text.go       wording shared by several parts; util.go strings, files, hashes and processes; json.go JSON
+cmd/barec/*_test.go     the tests (t_test.go is their API); tests/golden/ holds what the model must keep seeing
 ```
 
 ## Reporting bugs
