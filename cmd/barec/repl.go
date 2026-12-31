@@ -161,6 +161,25 @@ func (in *termInput) feed(data []byte) {
 	}
 }
 
+// typedAhead takes what was typed while the model worked, before the editor makes the terminal raw. The terminal
+// was cooked then, and a Ctrl-D typed in it is an end-of-input mark: read here it is an empty read and gone. Left
+// for the editor it would arrive as a key, which on macOS and the BSDs is Ctrl-D itself and would leave barec at
+// the prompt. The few rounds bound a terminal that has hung up, where every read is empty: the editor sees that.
+func (in *termInput) typedAhead() {
+	buf := make([]byte, 4096)
+	for range 8 {
+		fds := []unix.PollFd{{Fd: 0, Events: unix.POLLIN}}
+		if ready, err := unix.Poll(fds, 0); err != nil || ready == 0 {
+			return
+		}
+		n, err := unix.Read(0, buf)
+		if err != nil {
+			return
+		}
+		in.feed(buf[:n])
+	}
+}
+
 func (in *termInput) Read(p []byte) (int, error) {
 	buf := make([]byte, 256)
 	for {
@@ -306,6 +325,7 @@ func (r *Repl) startEditor() error {
 func (r *Repl) readLine(prompt string, stops bool) (line string, ok, stopped bool) {
 	r.r.out.Flush()
 	r.rlcfg.Prompt = prompt
+	r.in.typedAhead()
 	for {
 		line, err := r.rl.ReadLine()
 		switch {
