@@ -25,6 +25,9 @@ jobs:
       NAME: barec-linux-${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       - name: The tag is the version in cmd/barec/version.go
         if: github.ref_type == 'tag'
         run: grep -qxF "const barecVersion = \"${GITHUB_REF_NAME#v}\"" cmd/barec/version.go
